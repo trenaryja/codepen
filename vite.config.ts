@@ -198,7 +198,7 @@ export default defineConfig({
 		penPlugin(),
 	],
 	build: {
-		rollupOptions: {
+		rolldownOptions: {
 			input: discoverPenEntries(),
 		},
 	},
