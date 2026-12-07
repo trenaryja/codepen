@@ -1,3 +1,4 @@
 {
-	"rewrites": [{ "source": "/:dir(p|t)/:slug{/}?", "destination": "/src/:dir/:slug/index.html" }]
+	"rewrites": [{ "source": "/:dir(p|t)/:slug{/}?", "destination": "/src/:dir/:slug/index.html" }],
+	"git": { "deploymentEnabled": { "renovate/**": false } }
 }
