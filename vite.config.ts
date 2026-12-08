@@ -1,8 +1,9 @@
 import babel from '@rolldown/plugin-babel'
 import tailwindcss from '@tailwindcss/vite'
 import react, { reactCompilerPreset } from '@vitejs/plugin-react'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { json } from 'node:stream/consumers'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { IconType } from 'react-icons'
@@ -11,11 +12,16 @@ import { defineConfig, transformWithOxc } from 'vite'
 import { z } from 'zod'
 import { penDocument } from './penx/document.ts'
 import { esmShToNpm, npmPkgRoot } from './penx/esm-sh.ts'
+import { ASKS } from './src/pen-asks.ts'
+import { localEvent, localFileName, localNameOf } from './src/pen-local.ts'
 import { penMetaSchema } from './src/pen-meta.ts'
 
 const penUrlRe = /^\/(p|t)\/([^#/?]+)\/?(\?.*)?$/
 
 const DEFAULT_ICON = 'https://trenary.dev/icon.svg'
+
+const localFileOf = (dir: string, slug: string, name: string) =>
+	resolve(import.meta.dirname, 'src', dir, slug, localFileName(name))
 const PEN_ICONS_ID = 'virtual:pen-icons'
 const RESOLVED_PEN_ICONS_ID = `\0${PEN_ICONS_ID}`
 
@@ -119,6 +125,28 @@ function penPlugin(): Plugin {
 		},
 
 		configureServer(server) {
+			server.middlewares.use('/__local', (req, res, next) => {
+				const [, dir, slug, name] = /^\/(p|t)\/([\w-]+)\/([\w-]+)$/.exec(req.url ?? '') ?? []
+				if (!dir || !slug || !name) return void next()
+				const file = localFileOf(dir, slug, name)
+				if (req.method === 'PUT')
+					return void json(req)
+						.then((body) => {
+							writeFileSync(file, `${JSON.stringify(body, null, '\t')}\n`)
+							res.end()
+						})
+						.catch(next)
+				// No content, not 404: the browser logs every 404 as an error, and a missing file is the normal start
+				if (!existsSync(file)) return void res.writeHead(204).end()
+				res.setHeader('Content-Type', 'application/json')
+				res.end(readFileSync(file))
+			})
+			const announce = (file: string) => {
+				const name = localNameOf(file)
+				if (name) server.ws.send(localEvent(name))
+			}
+			server.watcher.on('add', announce).on('change', announce)
+
 			server.middlewares.use((req, res, next) => {
 				const url = req.url ?? ''
 				const [, dir, slug] = penUrlRe.exec(url) ?? []
@@ -126,6 +154,11 @@ function penPlugin(): Plugin {
 				if (!existsSync(resolve(import.meta.dirname, 'src', dir, slug))) return void next()
 
 				buildWrapper(slug, dir)
+					.then((html) =>
+						existsSync(localFileOf(dir, slug, ASKS))
+							? html.replace('</body>', '  <script type="module" src="/src/pen-asks-panel.tsx"></script>\n</body>')
+							: html,
+					)
 					.then((html) => server.transformIndexHtml(url, html))
 					.then((transformed) => {
 						res.setHeader('Content-Type', 'text/html')
