@@ -30,6 +30,10 @@ declare module 'https://esm.sh/@tanstack/react-table' {
 	export * from '@tanstack/react-table'
 }
 
+declare module 'https://esm.sh/@trenaryja/config?exports=messageOf' {
+	export * from '@trenaryja/config'
+}
+
 declare module 'https://esm.sh/@trenaryja/ui' {
 	export * from '@trenaryja/ui'
 }

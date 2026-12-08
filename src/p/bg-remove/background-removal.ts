@@ -10,6 +10,7 @@ export const ESM_SH = `https://${ESM_HOST}/`
 
 export function createBgWorker(model: ModelSize) {
 	const code = `
+import { messageOf } from "${ESM_SH}@trenaryja/config?exports=messageOf";
 self.onmessage = async (e) => {
 	try {
 		const { removeBackground } = await import("${ESM_SH}@imgly/background-removal");
@@ -22,12 +23,12 @@ self.onmessage = async (e) => {
 		});
 		self.postMessage({ type: "done", blob: result });
 	} catch (err) {
-		self.postMessage({ type: "error", message: err instanceof Error ? err.message : String(err) });
+		self.postMessage({ type: "error", message: messageOf(err) });
 	}
 };
 `
 	const blob = new Blob([code], { type: 'application/javascript' })
-	return new Worker(URL.createObjectURL(blob))
+	return new Worker(URL.createObjectURL(blob), { type: 'module' })
 }
 
 export async function normalizeFile(file: File) {

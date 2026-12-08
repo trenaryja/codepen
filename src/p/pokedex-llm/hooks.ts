@@ -1,7 +1,8 @@
+import { messageOf } from 'https://esm.sh/@trenaryja/config?exports=messageOf'
 import { useEffect, useRef, useState } from 'https://esm.sh/react'
 import { z } from 'https://esm.sh/zod'
 import type { Engine, ModelState } from './engine'
-import { MODELS, loadEngine, toErrorMessage } from './engine'
+import { MODELS, loadEngine } from './engine'
 import type { Mon } from './fields'
 import { DATA_URL } from './fields'
 import { computeRangeStats, deriveMon, rawMonSchema } from './rows'
@@ -25,7 +26,7 @@ export const usePokedexRows = () => {
 				setRows(derived)
 			})
 			.catch((error: unknown) => {
-				if (!controller.signal.aborted) setLoadError(toErrorMessage(error))
+				if (!controller.signal.aborted) setLoadError(messageOf(error))
 			})
 		return () => controller.abort()
 	}, [])

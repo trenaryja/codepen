@@ -1,3 +1,4 @@
+import { messageOf } from 'https://esm.sh/@trenaryja/config?exports=messageOf'
 import * as R from 'https://esm.sh/remeda'
 import { acceptSchema, buildMessages, rejectSchema, repairJson } from './prompt'
 
@@ -107,8 +108,6 @@ export type Rejection = { reason: string; message: string }
 // compile the component. It does not yet support dynamic `import()`, `for await`, or `try/finally`, and
 // a single unsupported construct disqualifies the whole component — including unrelated derived values,
 // which then lose their memoization. Keeping the async work at module scope keeps `Root` compilable.
-export const toErrorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
-
 /** WebLLM listens only for messages, so a worker whose script never loads would leave its load hanging. */
 const startFailure = (worker: Worker) =>
 	new Promise<never>((_, reject) => {
@@ -158,7 +157,7 @@ export const loadEngine = async ({ id, engineRef, onLoaded, onError }: LoadEngin
 		onLoaded(performance.now() - started)
 	} catch (error) {
 		worker?.terminate()
-		onError(toErrorMessage(error))
+		onError(messageOf(error))
 	}
 }
 
@@ -207,6 +206,6 @@ export const streamFilters = async (
 			rejection: toRejection(repairJson(text)),
 		}
 	} catch (error) {
-		return { ok: false, message: toErrorMessage(error) }
+		return { ok: false, message: messageOf(error) }
 	}
 }

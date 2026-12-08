@@ -1,3 +1,4 @@
+import { messageOf } from 'https://esm.sh/@trenaryja/config?exports=messageOf'
 import { toast } from 'https://esm.sh/@trenaryja/ui'
 import mapboxgl from 'https://esm.sh/mapbox-gl'
 import {
@@ -34,7 +35,7 @@ export const encodeChunk = async (canvas: OffscreenCanvas, format: Format, chunk
 		return await canvas.convertToBlob({ type, ...(format === 'jpg' && { quality: 0.92 }) })
 	} catch (error) {
 		throw new Error(
-			`convertToBlob failed for chunk r${chunk.chunkY}c${chunk.chunkX} (${canvas.width}x${canvas.height}px). Detected limits: ${CANVAS_MAX_TILES_PER_DIM * TILE_SIZE}px/dim, ${CANVAS_MAX_TILE_AREA} tile area. ${error instanceof Error ? error.message : String(error)}`,
+			`convertToBlob failed for chunk r${chunk.chunkY}c${chunk.chunkX} (${canvas.width}x${canvas.height}px). Detected limits: ${CANVAS_MAX_TILES_PER_DIM * TILE_SIZE}px/dim, ${CANVAS_MAX_TILE_AREA} tile area. ${messageOf(error)}`,
 			{ cause: error },
 		)
 	}

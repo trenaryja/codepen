@@ -1,3 +1,4 @@
+import { messageOf } from 'https://esm.sh/@trenaryja/config?exports=messageOf'
 import { ThemeProvider } from 'https://esm.sh/@trenaryja/ui'
 import React, { useRef, useState } from 'https://esm.sh/react'
 import type { CropperState } from 'https://esm.sh/react-advanced-cropper'
@@ -26,7 +27,7 @@ const Root = () => {
 	const savedCropperStateRef = useRef<CropperState | null>(null)
 
 	const fail = (err: unknown) => {
-		setError(err instanceof Error ? err.message : String(err))
+		setError(messageOf(err))
 		setStage('error')
 	}
 

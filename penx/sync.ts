@@ -1,4 +1,5 @@
 import { log, note, spinner } from '@clack/prompts'
+import { messageOf } from '@trenaryja/config'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import * as R from 'remeda'
@@ -70,7 +71,7 @@ async function withSpinner<T>(message: string, work: () => Promise<T>) {
 		return result
 	} catch (error) {
 		progress.error(message)
-		fail(error instanceof Error ? error.message : String(error))
+		fail(messageOf(error))
 	}
 }
 
