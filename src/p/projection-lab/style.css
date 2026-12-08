@@ -1,0 +1,57 @@
+.lab-map {
+	& path {
+		vector-effect: non-scaling-stroke;
+	}
+
+	& .sphere {
+		fill: var(--color-base-200);
+	}
+
+	& .graticule {
+		fill: none;
+		stroke: color-mix(in oklab, var(--color-base-content) 10%, transparent);
+	}
+
+	& .land {
+		fill: color-mix(in oklab, var(--color-base-content) 22%, var(--color-base-200));
+	}
+
+	& .borders {
+		fill: none;
+		stroke: var(--color-base-200);
+		stroke-width: 0.5;
+	}
+
+	/* Under the fill, so a seam's outline hides as its sides meet; 2 px leaves the outer 1 px showing */
+	& .rim {
+		stroke: color-mix(in oklab, var(--color-base-content) 35%, transparent);
+		stroke-width: 2;
+		paint-order: stroke;
+	}
+
+	& .fold {
+		fill: color-mix(in oklab, var(--color-error) 45%, transparent);
+	}
+
+	& .overlap {
+		fill: color-mix(in oklab, var(--color-info) 40%, transparent);
+	}
+
+	& .tear {
+		fill: none;
+		stroke: var(--color-warning);
+		stroke-width: 2;
+		stroke-dasharray: 6 4;
+	}
+}
+
+.lab-contrast .lab-map {
+	& .land {
+		fill: var(--color-base-content);
+	}
+
+	& .graticule,
+	& .rim {
+		stroke: var(--color-base-content);
+	}
+}

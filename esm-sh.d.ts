@@ -51,6 +51,18 @@ declare module 'https://esm.sh/d3-geo' {
 	export * from 'd3-geo'
 }
 
+declare module 'https://esm.sh/d3-geo-polygon' {
+	export * from 'd3-geo-polygon'
+}
+
+declare module 'https://esm.sh/d3-geo-projection' {
+	export * from 'd3-geo-projection'
+}
+
+declare module 'https://esm.sh/d3-path' {
+	export * from 'd3-path'
+}
+
 declare module 'https://esm.sh/fflate' {
 	export * from 'fflate'
 }

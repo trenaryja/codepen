@@ -1,0 +1,329 @@
+/**
+ * Every interpolation strategy over projection pairs: diagnosis on a t grid, pops by bisection, build time
+ * - `bun --preload ./penx/preload.ts src/p/projection-lab/scripts/bench.ts run --out <file>` deploys to `--hosts` over ssh, shards the pairs and appends results; rerun to resume
+ * - `… report <file>` prints the rankings as markdown
+ * - `… board <files…>` writes the pen's board from results; `run --board` keeps it current as results land
+ * - `… worker [--jobs n]` reads pair jobs as JSON lines on stdin and writes each pair's results as one line on stdout; `run` starts one per host
+ */
+import * as R from 'https://esm.sh/remeda'
+import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join, relative } from 'node:path'
+import { parseArgs } from 'node:util'
+import { strategyLookup } from '../Board.status'
+import { STRATEGY_KEYS } from '../components/GeoMap/GeoMap.interpolate'
+import { PROJECTION_CATALOG, PROJECTION_FAMILIES } from '../components/GeoMap/GeoMap.projections'
+import { VIA, VIEW } from '../stage'
+import { compact, writeBoard } from './bench.board'
+import { type BenchJob, type BenchResult, benchResultSchema, canonical } from './bench.measure'
+import { type PairJob, failedPair, jobsOf, measurePair, pairJobSchema, pairResultSchema } from './bench.pair'
+import { report, summarize } from './bench.report'
+
+const ROOT = join(import.meta.dir, '../../../..')
+const PRELOAD = 'penx/preload.ts'
+const SCRIPT = relative(ROOT, import.meta.path)
+/** A tailnet reset drops a busy connection without a FIN; with no keepalive, ssh waited on it forever */
+const SSH = ['ssh', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4']
+/** Cleared for this effort only, and people use them meanwhile, so workers run niced; justin-mac, which Justin works on, only when `--hosts` names it */
+const REMOTES = {
+	'rachel-mac': {
+		jobs: 10,
+		dir: '.cache/projection-lab-bench',
+		target: 'rachel-mac:.cache/projection-lab-bench',
+		ssh: (command: string) => [...SSH, 'rachel-mac', command],
+		rsync: [],
+		onlyWhenNamed: false,
+	},
+	'justin-pc': {
+		jobs: 20,
+		dir: '/home/justin/.cache/projection-lab-bench',
+		target: 'justin-pc:/home/justin/.cache/projection-lab-bench',
+		// Its ssh shell is PowerShell
+		ssh: (command: string) => [...SSH, 'justin-pc', `wsl -d Ubuntu-26.04 -- bash -lc "${command}"`],
+		rsync: ['--rsync-path=wsl -d Ubuntu-26.04 -- rsync'],
+		onlyWhenNamed: false,
+	},
+	'justin-mac': {
+		jobs: 6,
+		dir: join(homedir(), '.cache/projection-lab-bench'),
+		target: join(homedir(), '.cache/projection-lab-bench'),
+		ssh: (command: string) => ['bash', '-lc', command],
+		rsync: [],
+		onlyWhenNamed: true,
+	},
+}
+type Remote = keyof typeof REMOTES
+
+const { positionals, values } = parseArgs({
+	allowPositionals: true,
+	options: {
+		out: { type: 'string' },
+		hosts: { type: 'string' },
+		projections: { type: 'string' },
+		/** Only the pairs this projection makes with the rest */
+		row: { type: 'string' },
+		'per-family': { type: 'string' },
+		sample: { type: 'string' },
+		stage: { type: 'string' },
+		strategies: { type: 'string' },
+		steps: { type: 'string', default: '64' },
+		depth: { type: 'string', default: '14' },
+		view: { type: 'string', default: VIEW.join(',') },
+		via: { type: 'string', default: VIA },
+		jobs: { type: 'string', default: '1' },
+		board: { type: 'boolean' },
+	},
+})
+
+const refuse = (message: string) => {
+	console.error(message)
+	process.exit(1)
+}
+
+const listed = <T extends string>(flag: string, given: string | undefined, known: readonly T[]) =>
+	given
+		?.split(',')
+		.map(
+			(name) => known.find((x) => x === name.trim()) ?? refuse(`--${flag}: no ${name}; one of ${known.join(', ')}`),
+		) ?? known
+
+async function* lines(stream: ReadableStream<Uint8Array>) {
+	const decoder = new TextDecoder()
+	let buffer = ''
+	for await (const chunk of stream) {
+		const parts = (buffer + decoder.decode(chunk, { stream: true })).split('\n')
+		buffer = parts.pop() ?? ''
+		yield* parts.filter(Boolean)
+	}
+	if (buffer) yield buffer
+}
+
+/** One result at a time, as its pair's board cell takes it, so a full matrix's file never sits parsed in memory whole */
+function* readResults(file: string) {
+	const strategiesBetween = strategyLookup()
+	for (const line of readFileSync(file, 'utf8').split('\n')) {
+		const result = line ? canonical(benchResultSchema.parse(JSON.parse(line)), strategiesBetween) : undefined
+		if (result) yield result
+	}
+}
+
+const PAIR_FIELDS = ['from', 'to', 'steps', 'depth', 'view', 'via', 'stage'] as const
+const pairJobKey = (pair: PairJob) => JSON.stringify(R.pick(pair, PAIR_FIELDS))
+const jobKey = (job: BenchJob) => JSON.stringify(R.pick(job, [...PAIR_FIELDS, 'strategy']))
+
+const jobsFromFlags = () => {
+	const names = PROJECTION_CATALOG.map((x) => x.name)
+	const perFamily = Number(values['per-family'] ?? Infinity)
+	const chosen = values.projections
+		? listed('projections', values.projections, names)
+		: PROJECTION_FAMILIES.flatMap((family) =>
+				PROJECTION_CATALOG.filter((x) => x.family === family)
+					.slice(0, perFamily)
+					.map((x) => x.name),
+			)
+	// Catalog order, so each pair runs the way its board cell takes it
+	const projections = names.filter((name) => chosen.includes(name))
+	const [x = 0, y = 0, z = 0] = values.view.split(',').map(Number)
+	const via = listed('via', values.via, names)[0] ?? VIA
+	const [width, height] = values.stage?.split('x').map(Number) ?? []
+	const stage: BenchJob['stage'] = width && height ? [width, height] : undefined
+	if (values.stage && !stage) refuse(`--stage: ${values.stage} is not WIDTHxHEIGHT in px, like 600x600`)
+	const options = { steps: Number(values.steps), depth: Number(values.depth), via, stage }
+	const strategies = listed('strategies', values.strategies, STRATEGY_KEYS)
+	// Hash order, not random, so a rerun draws the same pairs and resumes, and a run cut short has covered the matrix evenly
+	const row = values.row && listed('row', values.row, names)[0]
+	const strategiesBetween = strategyLookup()
+	const applying = (from: string, to: string) => {
+		const between = strategiesBetween(from, to)
+		return strategies.filter((key) => between.includes(key))
+	}
+	return R.pipe(
+		projections.flatMap((from, i) => projections.slice(i + 1).map((to) => ({ from, to }))),
+		R.filter(({ from, to }) => !row || from === row || to === row),
+		R.sortBy(({ from, to }) => Bun.hash.crc32(`${from}|${to}`)),
+		R.take(Number(values.sample ?? Infinity)),
+		R.map((pair): PairJob => ({ ...pair, strategies: applying(pair.from, pair.to), ...options, view: [x, y, z] })),
+	)
+}
+
+const sh = async (argv: string[]) => {
+	const proc = Bun.spawn(argv, { cwd: ROOT, stdout: 'ignore', stderr: 'inherit' })
+	if (await proc.exited) refuse(`${argv.join(' ')} exited ${proc.exitCode}`)
+}
+
+const deploy = async (name: Remote) => {
+	const remote = REMOTES[name]
+	await sh([
+		'rsync',
+		'-aR',
+		'--delete',
+		...remote.rsync,
+		'--exclude=*.local*',
+		'package.json',
+		'bun.lock',
+		'penx',
+		'src/pen-local.ts',
+		'src/p/projection-lab',
+		`${remote.target}/`,
+	])
+	await sh(remote.ssh(`cd ${remote.dir} && bun install --frozen-lockfile --production --ignore-scripts`))
+}
+
+const run = async () => {
+	const out =
+		values.out ??
+		(process.stdin.isTTY ? prompt('Results file (JSON lines; an existing one resumes):') : null) ??
+		refuse('--out <file> is required: results append there as JSON lines, and rerunning on it resumes')
+	const named =
+		values.hosts ??
+		R.keys(REMOTES)
+			.filter((name) => !REMOTES[name].onlyWhenNamed)
+			.join(',')
+	const hosts = named.split(',').map((spec) => {
+		const [name = '', jobs] = spec.split(':', 2)
+		const remote =
+			R.keys(REMOTES).find((x) => x === name) ?? refuse(`--hosts: no ${name}; one of ${R.keys(REMOTES).join(', ')}`)
+		return { name: remote, jobs: Number(jobs ?? REMOTES[remote].jobs) }
+	})
+	const done = new Set<string>()
+	/** By job, so a pair run again replaces its earlier results */
+	const summaries = new Map<string, ReturnType<typeof compact>>()
+	const land = (result: BenchResult) => {
+		done.add(jobKey(result))
+		if (values.board) summaries.set(jobKey(result), compact(summarize(result)))
+	}
+	for (const result of existsSync(out) ? readResults(out) : []) land(result)
+	let boardAt = -Infinity
+	/** At most once a minute while results land, since a full matrix's board takes seconds to build */
+	const board = (now: boolean) => {
+		if (!values.board || (!now && performance.now() - boardAt < 60_000)) return
+		boardAt = performance.now()
+		console.error(`board: ${writeBoard(summaries.values().toArray())}`)
+	}
+	const all = jobsFromFlags()
+	const queue = all.filter((pair) => jobsOf(pair).some((job) => !done.has(jobKey(job))))
+	console.error(
+		`${queue.length} of ${all.length} pairs to run on ${hosts.map((x) => `${x.name} ×${x.jobs}`).join(', ')}`,
+	)
+	board(true)
+	if (!queue.length) return
+	await Promise.all(hosts.map((x) => deploy(x.name)))
+	const [total, started] = [queue.length, performance.now()]
+	let finished = 0
+	await Promise.all(
+		hosts.map(async ({ name, jobs }) => {
+			const remote = REMOTES[name]
+			const command = `cd ${remote.dir} && nice -n 10 bun --preload ./${PRELOAD} ${SCRIPT} worker --jobs ${jobs}`
+			const proc = Bun.spawn(remote.ssh(command), { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' })
+			const flying = new Map<string, PairJob>()
+			let open = true
+			const feed = () => {
+				const pair = queue.shift()
+				if (pair) {
+					flying.set(pairJobKey(pair), pair)
+					void proc.stdin.write(`${JSON.stringify(pair)}\n`)
+					void proc.stdin.flush()
+				}
+				if (open && !flying.size) void proc.stdin.end()
+				open &&= flying.size > 0
+			}
+			R.times(jobs, feed)
+			for await (const line of lines(proc.stdout)) {
+				if (!line.startsWith('{')) {
+					console.error(`${name}: ${line}`)
+					continue
+				}
+				const { results, ...pair } = pairResultSchema.parse(JSON.parse(line))
+				flying.delete(pairJobKey(pair))
+				const stamped = results.map((x) => ({ ...x, host: name }))
+				// One append per pair, so a run cut short leaves each pair whole or absent
+				appendFileSync(out, stamped.map((x) => `${JSON.stringify(x)}\n`).join(''))
+				for (const result of stamped) land(result)
+				board(false)
+				finished++
+				const minutes = (performance.now() - started) / 60_000
+				if (finished % 25 === 0 || finished === total)
+					console.error(
+						`${finished}/${total} pairs · ${(finished / minutes).toFixed(1)}/min · ${Math.round(((total - finished) * minutes) / finished)} min left`,
+					)
+				feed()
+			}
+			await proc.exited
+			if (!flying.size) return
+			queue.unshift(...flying.values())
+			console.error(`${name} stopped with ${flying.size} pairs in flight; they go back on the queue`)
+		}),
+	)
+	board(true)
+	if (queue.length) refuse(`${queue.length} pairs unfinished; rerun to resume them`)
+}
+
+const work = async () => {
+	const count = Number(values.jobs)
+	if (count === 1) {
+		for await (const line of console)
+			if (line) process.stdout.write(`${JSON.stringify(measurePair(pairJobSchema.parse(JSON.parse(line))))}\n`)
+		return
+	}
+	const children = R.times(count, () =>
+		Bun.spawn([process.execPath, '--preload', join(ROOT, PRELOAD), import.meta.path, 'worker'], {
+			stdin: 'pipe',
+			stdout: 'pipe',
+			stderr: 'inherit',
+		}),
+	)
+	const idle = [...children]
+	const waiting: string[] = []
+	/** Each child's job in flight, so a child the watchdog kills still reports its job; one lost job hung a run for 2 h */
+	const assigned = new Map<(typeof children)[number], { line: string; started: number }>()
+	let closed = false
+	const dispatch = () => {
+		for (let child = idle.pop(); child; child = idle.pop()) {
+			const line = waiting.shift()
+			if (line) {
+				assigned.set(child, { line, started: performance.now() })
+				void child.stdin.write(`${line}\n`)
+				void child.stdin.flush()
+			} else if (closed) void child.stdin.end()
+			else return void idle.push(child)
+		}
+	}
+	const pumps = children.map(async (child) => {
+		for await (const line of lines(child.stdout)) {
+			process.stdout.write(`${line}\n`)
+			assigned.delete(child)
+			idle.push(child)
+			dispatch()
+		}
+		const lost = assigned.get(child)
+		if (!lost) return
+		await child.exited
+		const error = `worker died: ${child.signalCode ?? child.exitCode}`
+		const pair = pairJobSchema.parse(JSON.parse(lost.line))
+		process.stdout.write(`${JSON.stringify(failedPair(pair, performance.now() - lost.started, error))}\n`)
+	})
+	for await (const line of console) {
+		if (!line) continue
+		waiting.push(line)
+		dispatch()
+	}
+	closed = true
+	dispatch()
+	await Promise.all(pumps)
+}
+
+const [verb, ...files] = positionals
+if (verb === 'run') await run()
+else if (verb === 'worker') await work()
+else if (verb === 'report') report(files[0] ?? refuse('report <file>: the results file a run wrote'))
+else if (verb === 'board') {
+	if (!files.length) refuse('board <files…>: the results files runs wrote')
+	// The latest result per job, so a pair run again replaces its earlier results
+	const latest = new Map(
+		files
+			.values()
+			.flatMap(readResults)
+			.map((result) => [jobKey(result), compact(summarize(result))] as const),
+	)
+	console.log(writeBoard(latest.values().toArray()))
+} else refuse(`One of: run, worker, report, board (got ${verb ?? 'nothing'})`)
