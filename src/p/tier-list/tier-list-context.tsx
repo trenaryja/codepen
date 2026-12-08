@@ -1,7 +1,7 @@
 import type { UniqueIdentifier } from 'https://esm.sh/@dnd-kit/core'
 import { useLocalStorage } from 'https://esm.sh/@mantine/hooks'
 import type { ReactNode } from 'https://esm.sh/react'
-import React, { createContext, use, useState } from 'https://esm.sh/react'
+import { createContext, use, useState } from 'https://esm.sh/react'
 import * as R from 'https://esm.sh/remeda'
 import type { Item, Tier, TierList, TierListSettings } from './schema'
 import { defaultTierList, deserializeTierList, STORAGE_KEY } from './schema'

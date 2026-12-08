@@ -1,6 +1,6 @@
 import { useLocalStorage } from 'https://esm.sh/@mantine/hooks'
 import { ThemeProvider, Toaster } from 'https://esm.sh/@trenaryja/ui'
-import React, { useState } from 'https://esm.sh/react'
+import { useState } from 'https://esm.sh/react'
 import { createRoot } from 'https://esm.sh/react-dom/client'
 import { Header, RoleList, SectionHeading, UserList } from './role-sections'
 import {

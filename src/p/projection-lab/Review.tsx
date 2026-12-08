@@ -1,6 +1,6 @@
 import { cn } from 'https://esm.sh/@trenaryja/ui/utils'
 import { useQueryStates } from 'https://esm.sh/nuqs'
-import React, { useEffect, useEffectEvent, useState } from 'https://esm.sh/react'
+import { useEffect, useEffectEvent, useState } from 'https://esm.sh/react'
 import * as R from 'https://esm.sh/remeda'
 import { usePairs } from './Board'
 import { type Judgment, type Pair, type Tried, statusOf } from './Board.status'

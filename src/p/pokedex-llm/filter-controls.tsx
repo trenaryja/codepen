@@ -1,5 +1,4 @@
 import { Button, Input } from 'https://esm.sh/@trenaryja/ui'
-import React from 'https://esm.sh/react'
 import { LuFilter, LuRotateCcw, LuX } from 'https://esm.sh/react-icons/lu'
 import * as R from 'https://esm.sh/remeda'
 import type { Field, FilterValue, Filters } from './fields'

@@ -1,4 +1,4 @@
-import React, { useEffect, useReducer, useState } from 'https://esm.sh/react'
+import { useEffect, useReducer, useState } from 'https://esm.sh/react'
 import {
 	WiCloudy,
 	WiDayCloudy,

@@ -1,6 +1,5 @@
 import { ThemePicker } from 'https://esm.sh/@trenaryja/ui'
 import { createParser, parseAsBoolean, parseAsStringLiteral, useQueryState } from 'https://esm.sh/nuqs'
-import React from 'https://esm.sh/react'
 import * as R from 'https://esm.sh/remeda'
 import { z } from 'https://esm.sh/zod'
 import {

@@ -1,6 +1,6 @@
 import { cn } from 'https://esm.sh/@trenaryja/ui/utils'
 import { useQueryStates } from 'https://esm.sh/nuqs'
-import React, { useEffect, useState } from 'https://esm.sh/react'
+import { useEffect, useState } from 'https://esm.sh/react'
 import { LuPause, LuPlay } from 'https://esm.sh/react-icons/lu'
 import * as R from 'https://esm.sh/remeda'
 import { DraggableMap } from './DraggableMap'

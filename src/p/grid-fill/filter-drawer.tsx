@@ -1,4 +1,3 @@
-import React from 'https://esm.sh/react'
 import { LuHeart } from 'https://esm.sh/react-icons/lu'
 import * as R from 'https://esm.sh/remeda'
 import { SizeCell, TagChip } from './filter-controls'

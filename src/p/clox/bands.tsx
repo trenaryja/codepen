@@ -1,4 +1,3 @@
-import React from 'https://esm.sh/react'
 import { type Place, useSettings } from './board'
 import {
 	type City,

@@ -1,4 +1,3 @@
-import React from 'https://esm.sh/react'
 import { ACCENT, FG, MONO } from './font-metrics'
 
 export type Color = string

@@ -1,6 +1,6 @@
 import { Button, Field, Input, Modal, Select } from 'https://esm.sh/@trenaryja/ui'
 import mapboxgl from 'https://esm.sh/mapbox-gl'
-import React, { useRef, useState } from 'https://esm.sh/react'
+import { useRef, useState } from 'https://esm.sh/react'
 import { flushSync } from 'https://esm.sh/react-dom'
 import {
 	FaCrosshairs,

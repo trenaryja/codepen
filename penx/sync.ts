@@ -46,7 +46,7 @@ async function penScript(penDir: string) {
 	const result = await build({
 		configFile: false,
 		logLevel: 'silent',
-		oxc: { jsx: { runtime: 'classic' } },
+		oxc: { jsx: { runtime: 'automatic', importSource: 'https://esm.sh/react' } },
 		build: {
 			write: false,
 			minify: false,

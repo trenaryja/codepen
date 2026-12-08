@@ -1,5 +1,5 @@
 import { Button, colorMix, Field, interpolateColors, ThemePicker } from 'https://esm.sh/@trenaryja/ui'
-import React, { useState } from 'https://esm.sh/react'
+import { useState } from 'https://esm.sh/react'
 import { LuDownload, LuSlidersHorizontal } from 'https://esm.sh/react-icons/lu'
 import * as R from 'https://esm.sh/remeda'
 import { BIN_INSET, STOPS, SVG_CELL, SVG_PADDING } from './constants'

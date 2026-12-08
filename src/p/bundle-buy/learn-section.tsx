@@ -1,4 +1,4 @@
-import React, { useState } from 'https://esm.sh/react'
+import { useState } from 'https://esm.sh/react'
 import { LuChevronDown, LuChevronUp } from 'https://esm.sh/react-icons/lu'
 import { fmt } from './scenarios'
 import type { Bundle, Item } from './types'

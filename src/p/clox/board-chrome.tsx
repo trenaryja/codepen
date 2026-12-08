@@ -10,7 +10,7 @@ import {
 import { arrayMove, SortableContext, verticalListSortingStrategy } from 'https://esm.sh/@dnd-kit/sortable'
 import { ThemePicker } from 'https://esm.sh/@trenaryja/ui'
 import type { ReactNode, RefObject } from 'https://esm.sh/react'
-import React, { useRef, useState } from 'https://esm.sh/react'
+import { useRef, useState } from 'https://esm.sh/react'
 import { flushSync } from 'https://esm.sh/react-dom'
 import { LuChevronsDownUp, LuChevronsUpDown, LuLocateFixed } from 'https://esm.sh/react-icons/lu'
 import { InstantStrip } from './bands'

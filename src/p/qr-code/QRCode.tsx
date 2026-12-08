@@ -1,5 +1,5 @@
 import { create } from 'https://esm.sh/qrcode'
-import React, { type ComponentProps, type ReactNode, useId } from 'https://esm.sh/react'
+import { type ComponentProps, type ReactNode, useId } from 'https://esm.sh/react'
 import * as R from 'https://esm.sh/remeda'
 
 const CELL = 10

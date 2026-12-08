@@ -1,5 +1,5 @@
 import { pathRound } from 'https://esm.sh/d3-path'
-import React, { useRef } from 'https://esm.sh/react'
+import { useRef } from 'https://esm.sh/react'
 import * as R from 'https://esm.sh/remeda'
 import type { ProjectionDiagnosis } from './components/GeoMap/GeoMap.diagnose'
 import { type ProjectedRun, traceRuns } from './components/GeoMap/GeoMap.draw'

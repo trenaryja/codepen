@@ -12,7 +12,7 @@ import {
 	useRole,
 } from 'https://esm.sh/@floating-ui/react'
 import type { ReactNode } from 'https://esm.sh/react'
-import React, { useState } from 'https://esm.sh/react'
+import { useState } from 'https://esm.sh/react'
 import { OP_SYMBOL, TAGS } from './constants'
 import { Stepper } from './migrate-to-ui'
 import { type Constraint, parseSize, type TagId } from './recipes'

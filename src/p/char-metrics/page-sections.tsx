@@ -1,6 +1,5 @@
 import { RadioGroup } from 'https://esm.sh/@trenaryja/ui'
 import type { Dispatch, SetStateAction } from 'https://esm.sh/react'
-import React from 'https://esm.sh/react'
 import * as R from 'https://esm.sh/remeda'
 import { Char } from './diagram-parts'
 import { FG, MONO } from './font-metrics'

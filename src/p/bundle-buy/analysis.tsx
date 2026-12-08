@@ -1,4 +1,3 @@
-import React from 'https://esm.sh/react'
 import * as R from 'https://esm.sh/remeda'
 import { fmt } from './scenarios'
 import { coversNeeds, tallyPurchase } from './solver'

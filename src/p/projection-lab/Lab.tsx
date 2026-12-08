@@ -1,7 +1,7 @@
 import { Range, Select } from 'https://esm.sh/@trenaryja/ui'
 import { cn } from 'https://esm.sh/@trenaryja/ui/utils'
 import { parseAsFloat, useQueryState, useQueryStates } from 'https://esm.sh/nuqs'
-import React, { Fragment, useEffect, useEffectEvent, useRef, useState } from 'https://esm.sh/react'
+import { Fragment, useEffect, useEffectEvent, useRef, useState } from 'https://esm.sh/react'
 import { LuArrowLeftRight, LuPause, LuPlay, LuRotateCcw } from 'https://esm.sh/react-icons/lu'
 import * as R from 'https://esm.sh/remeda'
 import { type ProjectionDiagnosis, diagnoseProjection } from './components/GeoMap/GeoMap.diagnose'

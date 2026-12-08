@@ -1,7 +1,7 @@
 import type { ColumnVisibilityState, SortingState } from 'https://esm.sh/@tanstack/react-table'
 import { useTable } from 'https://esm.sh/@tanstack/react-table'
 import { ThemeProvider } from 'https://esm.sh/@trenaryja/ui'
-import React, { useState } from 'https://esm.sh/react'
+import { useState } from 'https://esm.sh/react'
 import { createRoot } from 'https://esm.sh/react-dom/client'
 import * as R from 'https://esm.sh/remeda'
 import type { Rejection } from './engine'

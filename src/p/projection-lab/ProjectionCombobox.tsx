@@ -1,6 +1,6 @@
 import { Input } from 'https://esm.sh/@trenaryja/ui'
 import { cn } from 'https://esm.sh/@trenaryja/ui/utils'
-import React, { useId, useRef, useState } from 'https://esm.sh/react'
+import { useId, useRef, useState } from 'https://esm.sh/react'
 import { flushSync } from 'https://esm.sh/react-dom'
 import * as R from 'https://esm.sh/remeda'
 import { type ComboboxEvent, type ComboboxState, comboboxStep } from './combobox'

@@ -2,7 +2,7 @@ import { ThemePicker, ThemeProvider, Toaster, cn, toast } from 'https://esm.sh/@
 import { geoInterpolate } from 'https://esm.sh/d3-geo'
 import { useQueryStates } from 'https://esm.sh/nuqs'
 import { NuqsAdapter } from 'https://esm.sh/nuqs/adapters/react'
-import React, { useState } from 'https://esm.sh/react'
+import { useState } from 'https://esm.sh/react'
 import { createRoot } from 'https://esm.sh/react-dom/client'
 import { LuClipboardPaste, LuCopy, LuPencil, LuPlane, LuShare2 } from 'https://esm.sh/react-icons/lu'
 import * as R from 'https://esm.sh/remeda'

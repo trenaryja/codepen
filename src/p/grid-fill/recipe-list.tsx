@@ -1,4 +1,4 @@
-import React, { Fragment, useEffect, useRef } from 'https://esm.sh/react'
+import { Fragment, useEffect, useRef } from 'https://esm.sh/react'
 import { LuHeart } from 'https://esm.sh/react-icons/lu'
 import * as R from 'https://esm.sh/remeda'
 import type { CustomItemComponentProps, VirtualizerHandle } from 'https://esm.sh/virtua'

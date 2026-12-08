@@ -1,6 +1,6 @@
 import { cn, css, getDuration } from 'https://esm.sh/@trenaryja/ui'
 import { geoDistance } from 'https://esm.sh/d3-geo'
-import React, { useEffect, useState } from 'https://esm.sh/react'
+import { useEffect, useState } from 'https://esm.sh/react'
 import { LuBedDouble, LuCheck, LuClock, LuMapPin, LuPlane } from 'https://esm.sh/react-icons/lu'
 import * as R from 'https://esm.sh/remeda'
 import { type Airport, DAY, type Leg, type Place, type TripEvent, dateKey, statusOf } from './data'

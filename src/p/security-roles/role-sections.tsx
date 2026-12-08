@@ -1,5 +1,4 @@
 import { Button, Input, ThemePicker, Toggle } from 'https://esm.sh/@trenaryja/ui'
-import React from 'https://esm.sh/react'
 import { LuPlus, LuShuffle, LuTrash2 } from 'https://esm.sh/react-icons/lu'
 import { BadgeMultiSelect, NewUserSecurity, RoleCard, UserCard } from './role-cards'
 import {

@@ -1,6 +1,6 @@
 import { messageOf } from 'https://esm.sh/@trenaryja/config?exports=messageOf'
 import { ThemeProvider } from 'https://esm.sh/@trenaryja/ui'
-import React, { useRef, useState } from 'https://esm.sh/react'
+import { useRef, useState } from 'https://esm.sh/react'
 import type { CropperState } from 'https://esm.sh/react-advanced-cropper'
 import { createRoot } from 'https://esm.sh/react-dom/client'
 import type { ProgressInfo } from './background-removal'

@@ -1,7 +1,7 @@
 import { useSortable } from 'https://esm.sh/@dnd-kit/sortable'
 import { CSS } from 'https://esm.sh/@dnd-kit/utilities'
 import type { ReactNode } from 'https://esm.sh/react'
-import React, { useRef, useState } from 'https://esm.sh/react'
+import { useRef, useState } from 'https://esm.sh/react'
 import { flushSync } from 'https://esm.sh/react-dom'
 import { LuClock, LuMapPin } from 'https://esm.sh/react-icons/lu'
 import * as R from 'https://esm.sh/remeda'

@@ -1,5 +1,5 @@
 import { Field, Input, ThemeProvider } from 'https://esm.sh/@trenaryja/ui'
-import React, { useEffect, useState } from 'https://esm.sh/react'
+import { useEffect, useState } from 'https://esm.sh/react'
 import { createRoot } from 'https://esm.sh/react-dom/client'
 
 function getElapsed(from: Date, now: Date) {

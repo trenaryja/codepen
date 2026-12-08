@@ -1,6 +1,3 @@
 {
-	"extends": "@trenaryja/config/tsconfig/vite",
-	"compilerOptions": {
-		"jsx": "react" // pens import React from esm.sh; the automatic runtime's bare `react/jsx-runtime` import has no resolver on CodePen
-	}
+	"extends": "@trenaryja/config/tsconfig/vite"
 }

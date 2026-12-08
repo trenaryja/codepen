@@ -1,4 +1,3 @@
-import React from 'https://esm.sh/react'
 import { Char, HBracket, HLine, Label, Rect, VBracket, VLine } from './diagram-parts'
 import { FG, measure } from './font-metrics'
 import type { Group } from './glossary-types'

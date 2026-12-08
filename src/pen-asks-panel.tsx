@@ -1,5 +1,5 @@
 import { cn } from '@trenaryja/ui/utils'
-import React, { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ASKS, type Ask, type Asks, type Scene, asksSchema } from './pen-asks'
 import { localEvent, localUrlHere } from './pen-local'

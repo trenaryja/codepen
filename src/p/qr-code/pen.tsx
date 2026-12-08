@@ -1,6 +1,6 @@
 import { useDebouncedValue } from 'https://esm.sh/@mantine/hooks'
 import { ThemeProvider } from 'https://esm.sh/@trenaryja/ui'
-import React, { useState } from 'https://esm.sh/react'
+import { useState } from 'https://esm.sh/react'
 import { createRoot } from 'https://esm.sh/react-dom/client'
 import * as R from 'https://esm.sh/remeda'
 import { getQRInfo, optimizeForQR } from './qr-info'

@@ -1,5 +1,4 @@
 import { Button, Field, Input } from 'https://esm.sh/@trenaryja/ui'
-import React from 'https://esm.sh/react'
 import { LuPlus, LuTrash2 } from 'https://esm.sh/react-icons/lu'
 import * as R from 'https://esm.sh/remeda'
 import type { Bundle, Item, Need } from './types'

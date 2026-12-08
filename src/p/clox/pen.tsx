@@ -1,7 +1,7 @@
 import { ThemeProvider } from 'https://esm.sh/@trenaryja/ui'
 import { parseAsString, parseAsStringLiteral, useQueryState } from 'https://esm.sh/nuqs'
 import { NuqsAdapter } from 'https://esm.sh/nuqs/adapters/react'
-import React, { useEffect, useRef, useState } from 'https://esm.sh/react'
+import { useEffect, useRef, useState } from 'https://esm.sh/react'
 import { createRoot } from 'https://esm.sh/react-dom/client'
 import * as R from 'https://esm.sh/remeda'
 import { BandsView } from './bands'

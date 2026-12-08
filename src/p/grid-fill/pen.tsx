@@ -1,7 +1,7 @@
 import { ThemeProvider } from 'https://esm.sh/@trenaryja/ui'
 import { parseAsString, useQueryState } from 'https://esm.sh/nuqs'
 import { NuqsAdapter } from 'https://esm.sh/nuqs/adapters/react'
-import React, { useState } from 'https://esm.sh/react'
+import { useState } from 'https://esm.sh/react'
 import { createRoot } from 'https://esm.sh/react-dom/client'
 import { useFavorites } from './favorites'
 import { FilterDrawer } from './filter-drawer'

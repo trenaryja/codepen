@@ -1,6 +1,5 @@
 import { useClipboard } from 'https://esm.sh/@mantine/hooks'
 import { Button } from 'https://esm.sh/@trenaryja/ui'
-import React from 'https://esm.sh/react'
 import { LuCopy, LuPlus, LuRotateCcw, LuSparkles, LuX } from 'https://esm.sh/react-icons/lu'
 import { buildAiPrompt } from './scenarios'
 import { dehydrate } from './solver'

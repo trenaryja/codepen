@@ -189,14 +189,15 @@ function esmShPlugin(): Plugin {
 	return {
 		name: 'esm-sh-to-local',
 		enforce: 'pre',
-		resolveId(id) {
+		resolveId(id, importer, options) {
 			if (!id.startsWith('https://esm.sh/')) {
 				if (id.startsWith('https://')) return { id, external: true }
 				return
 			}
 
 			const local = esmShToLocal(id)
-			return local ? { id: local, external: false } : { id, external: true }
+			// The compiler's injected `https://esm.sh/react/jsx-runtime` import never passes through `transform`
+			return local ? this.resolve(local, importer, { ...options, skipSelf: true }) : { id, external: true }
 		},
 		transform(code) {
 			if (!code.includes('https://esm.sh/')) return
@@ -225,7 +226,7 @@ export default defineConfig({
 	// esmShPlugin runs pre, so the compiler's `react/compiler-runtime` import resolves to the pens' local React.
 	plugins: [
 		tailwindcss(),
-		react({ jsxRuntime: 'classic' }),
+		react({ jsxImportSource: 'https://esm.sh/react' }),
 		babel({ presets: [reactCompilerPreset()] }),
 		esmShPlugin(),
 		penPlugin(),

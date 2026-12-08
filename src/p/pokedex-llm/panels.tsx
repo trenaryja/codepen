@@ -1,6 +1,6 @@
 import type { ColumnVisibilityState, ReactTable } from 'https://esm.sh/@tanstack/react-table'
 import { Button, Input, ThemePicker } from 'https://esm.sh/@trenaryja/ui'
-import React, { useRef } from 'https://esm.sh/react'
+import { useRef } from 'https://esm.sh/react'
 import {
 	LuBrain,
 	LuChevronDown,

@@ -1,7 +1,6 @@
 import { ThemeProvider } from 'https://esm.sh/@trenaryja/ui'
 import { debounce, useQueryState } from 'https://esm.sh/nuqs'
 import { NuqsAdapter } from 'https://esm.sh/nuqs/adapters/react'
-import React from 'https://esm.sh/react'
 import { createRoot } from 'https://esm.sh/react-dom/client'
 import { Board } from './Board'
 import { Lab } from './Lab'

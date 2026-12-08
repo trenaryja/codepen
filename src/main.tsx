@@ -1,5 +1,5 @@
 import { Input, ThemePicker, ThemeProvider } from '@trenaryja/ui'
-import React, { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { IconType } from 'react-icons'
 import { FiChevronRight } from 'react-icons/fi'

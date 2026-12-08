@@ -13,7 +13,7 @@ import {
 	Toaster,
 	Toggle,
 } from 'https://esm.sh/@trenaryja/ui'
-import React, { useEffect, useEffectEvent, useRef, useState } from 'https://esm.sh/react'
+import { useEffect, useEffectEvent, useRef, useState } from 'https://esm.sh/react'
 import { createRoot } from 'https://esm.sh/react-dom/client'
 import { LuRefreshCw, LuSettings, LuSkipForward } from 'https://esm.sh/react-icons/lu'
 import * as R from 'https://esm.sh/remeda'

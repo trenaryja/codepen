@@ -1,4 +1,3 @@
-import React from 'https://esm.sh/react'
 import * as R from 'https://esm.sh/remeda'
 import type { StepState } from './notes'
 import type { ParsedSong } from './songs'

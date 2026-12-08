@@ -1,4 +1,3 @@
-import React from 'https://esm.sh/react'
 import * as R from 'https://esm.sh/remeda'
 import { Char, HBracket, HLine, Label, Rect, VBracket, VLine } from './diagram-parts'
 import { ACCENT, columnSpans, FG, measure, rasterize, rowSpans, SCAN_BASELINE } from './font-metrics'

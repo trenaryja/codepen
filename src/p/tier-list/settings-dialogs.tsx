@@ -1,5 +1,5 @@
 import { cn, Modal, TextArea, toast } from 'https://esm.sh/@trenaryja/ui'
-import React, { useState } from 'https://esm.sh/react'
+import { useState } from 'https://esm.sh/react'
 import { LuCircle, LuDownload, LuSettings, LuSquare, LuSquircle, LuUpload } from 'https://esm.sh/react-icons/lu'
 import { z } from 'https://esm.sh/zod'
 import { tierListSchema } from './schema'
