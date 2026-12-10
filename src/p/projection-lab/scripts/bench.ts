@@ -4,6 +4,7 @@
  * - `… report <file>` prints the rankings as markdown
  * - `… board <files…>` writes the pen's board from results; `run --board` keeps it current as results land
  * - `… watch --from <name> --to <name> --strategy <key> --out <dir>` renders one blend to a looping WebP, a contact sheet PNG and a per-frame table of the metrics, for an agent to judge from the table and open the sheet only on a flagged frame
+ * - `… profile --pair "<from>|<to>" [--pair …] [--strategies a,b]` prints, per pair and over all, each stage of the check's wall time and share of the total, and the process start, as markdown; every flag of `run` that picks jobs applies, and with `--strategies raw,contour,own,both --steps 16 --depth 10` six pairs take about 90 s on the Mac
  * - `… worker [--jobs n]` reads pair jobs as JSON lines on stdin and writes each pair's results as one line on stdout; `run` starts one per host
  */
 import * as R from 'https://esm.sh/remeda'
@@ -18,9 +19,12 @@ import { VIA, VIEW } from '../stage'
 import { compact, writeBoard } from './bench.board'
 import { type BenchJob, type BenchResult, benchResultSchema, canonical } from './bench.measure'
 import { type PairJob, failedPair, jobsOf, measurePair, pairJobSchema, pairResultSchema } from './bench.pair'
+import { profile } from './bench.profile'
 import { report, summarize } from './bench.report'
 import { watch } from './bench.watch'
 
+/** The process's time before any verb runs, module loading included */
+const STARTED_MS = performance.now()
 const ROOT = join(import.meta.dir, '../../../..')
 const PRELOAD = 'penx/preload.ts'
 const SCRIPT = relative(ROOT, import.meta.path)
@@ -64,6 +68,8 @@ const { positionals, values } = parseArgs({
 		projections: { type: 'string' },
 		/** Only the pairs this projection makes with the rest */
 		row: { type: 'string' },
+		/** `profile`'s pairs, each `<from>|<to>` */
+		pair: { type: 'string', multiple: true },
 		'per-family': { type: 'string' },
 		sample: { type: 'string' },
 		/** `watch`'s pair and strategy */
@@ -144,7 +150,16 @@ const jobsFromFlags = () => {
 		return strategies.filter((key) => between.includes(key))
 	}
 	return R.pipe(
-		projections.flatMap((from, i) => projections.slice(i + 1).map((to) => ({ from, to }))),
+		values.pair
+			? values.pair.map((spec) => {
+					const named = spec.split('|')
+					if (named.length !== 2)
+						refuse(`--pair ${spec}: write --pair "<from>|<to>", two projection names around one |`)
+					const [a = '', b = ''] = named.map((name) => listed('pair', name, names)[0] ?? '')
+					// Catalog order, so each pair runs the way its board cell takes it
+					return names.indexOf(a) <= names.indexOf(b) ? { from: a, to: b } : { from: b, to: a }
+				})
+			: projections.flatMap((from, i) => projections.slice(i + 1).map((to) => ({ from, to }))),
 		R.filter(({ from, to }) => !row || from === row || to === row),
 		R.sortBy(({ from, to }) => Bun.hash.crc32(`${from}|${to}`)),
 		R.take(Number(values.sample ?? Infinity)),
@@ -348,7 +363,10 @@ const [verb, ...files] = positionals
 if (verb === 'run') await run()
 else if (verb === 'worker') await work()
 else if (verb === 'watch') await watching()
-else if (verb === 'report') report(files[0] ?? refuse('report <file>: the results file a run wrote'))
+else if (verb === 'profile') {
+	if (!values.pair?.length) refuse('--pair "<from>|<to>" is required, once per pair')
+	console.log(profile(jobsFromFlags(), STARTED_MS))
+} else if (verb === 'report') report(files[0] ?? refuse('report <file>: the results file a run wrote'))
 else if (verb === 'board') {
 	if (!files.length) refuse('board <files…>: the results files runs wrote')
 	// The latest result per job, so a pair run again replaces its earlier results
@@ -359,4 +377,4 @@ else if (verb === 'board') {
 			.map((result) => [jobKey(result), compact(summarize(result))] as const),
 	)
 	console.log(writeBoard(latest.values().toArray()))
-} else refuse(`One of: run, worker, report, board, watch (got ${verb ?? 'nothing'})`)
+} else refuse(`One of: run, worker, report, board, watch, profile (got ${verb ?? 'nothing'})`)

@@ -402,8 +402,12 @@ const shapeChange = (near: Sampled, end: Sampled, endInk: Float32Array, size: re
 	return { fit: Math.max(...corners), shape: changedRegion(endInk, inkOf(lined, size), size, INK_SHADING).mass }
 }
 
-/** Each end's jump, then, unless one jumped (or `whole`), the grid frames' diagnoses: all of a job but its pop search */
-export const surveyJob = ({ job, size, prepareMs, frameAt, sampledAt }: Prepared, whole = false) => {
+/** Each end's jump, then, unless one jumped (or `whole`), the grid frames' diagnoses: all of a job but its pop search; `diagnose` lets a caller time them */
+export const surveyJob = (
+	{ job, size, prepareMs, frameAt, sampledAt }: Prepared,
+	whole = false,
+	diagnose = diagnoseProjection,
+) => {
 	const ends = [0, 1].map((end) => {
 		const endFrame = sampledAt(end)
 		const endInk = inkOf(endFrame.drawing, size)
@@ -426,7 +430,7 @@ export const surveyJob = ({ job, size, prepareMs, frameAt, sampledAt }: Prepared
 	for (const step of R.range(0, job.steps + 1)) {
 		const frame = frameAt(step / job.steps)
 		const moved = trackedPositions(frame.projection)
-		const diagnosis = diagnoseProjection(frame.projection)
+		const diagnosis = diagnose(frame.projection)
 		frames.push({
 			t: frame.t,
 			folds: diagnosis.folds.length,
