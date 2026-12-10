@@ -154,7 +154,7 @@ const flagsOf = (result: ReturnType<typeof summarize>, steps: number) => {
 /**
  * Renders one blend as a looping WebP (there and back, dark page), a contact sheet PNG and a markdown table, written beside each other in `out`
  * - the frames are the bench's own: `frameAt` through `drawOnStage`, painted by `inkOf`'s model of the pen's strokes over the pen's dark page
- * - the table is `summarize`'s reading of the same grid: every flagged frame, one in TABLE_EVERY otherwise, then each end's check
+ * - the table is `summarize`'s reading of the same grid: every flagged frame (neighbors with the same flags folded into one row, ranges for each metric), one in TABLE_EVERY otherwise, then each end's check
  * - scaffolding: a CLI verb for an agent or Justin to watch a blend, not the library's surface
  */
 export const watch = async (job: BenchJob, out: string) => {
@@ -174,6 +174,14 @@ export const watch = async (job: BenchJob, out: string) => {
 		const shown = frames
 			.map((frame, i) => ({ frame, i }))
 			.filter(({ i }) => i % TABLE_EVERY === 0 || flagged[i]?.length)
+		// Neighbors with the same flags are one run: a blend that overlaps for fifty frames is one line, not fifty
+		const runs = shown.reduce<(typeof shown)[]>((acc, item) => {
+			const last = acc.at(-1)?.at(-1)
+			const key = flagged[item.i]?.join(', ')
+			if (last && key && last.i + 1 === item.i && flagged[last.i]?.join(', ') === key) acc.at(-1)?.push(item)
+			else acc.push([item])
+			return acc
+		}, [])
 		const text = [
 			`# ${job.from} → ${job.to}, ${job.strategy}`,
 			'',
@@ -190,17 +198,27 @@ export const watch = async (job: BenchJob, out: string) => {
 			'',
 			table(
 				['t', 'folds', 'overlaps', 'tears', 'coverage', 'open', 'motion px', 'ms', 'flags'],
-				shown.map(({ frame: f, i }) => [
-					fmt(f.t, 3),
-					f.folds,
-					f.overlaps,
-					f.tears,
-					fmt(f.coverage, 3),
-					f.open ?? 0,
-					fmt(f.motion, 2),
-					fmt(f.buildMs + f.drawMs, 1),
-					flagged[i]?.join(', ') || '·',
-				]),
+				runs.map((group) => {
+					const fs = group.map(({ frame }) => frame)
+					const span = (pick: (f: BenchResult['frames'][number]) => number | undefined, digits?: number) => {
+						const xs = fs.map(pick).filter((x): x is number => x !== undefined && Number.isFinite(x))
+						const [lo, hi] = [Math.min(...xs), Math.max(...xs)]
+						return lo === hi || !xs.length
+							? fmt(xs.length ? lo : undefined, digits)
+							: `${fmt(lo, digits)}-${fmt(hi, digits)}`
+					}
+					return [
+						span((f) => f.t, 3),
+						span((f) => f.folds, 0),
+						span((f) => f.overlaps, 0),
+						span((f) => f.tears, 0),
+						span((f) => f.coverage, 3),
+						span((f) => f.open ?? 0, 0),
+						span((f) => f.motion, 2),
+						span((f) => f.buildMs + f.drawMs, 1),
+						flagged[group[0]?.i ?? 0]?.join(', ') || '·',
+					]
+				}),
 			),
 			'',
 			table(
