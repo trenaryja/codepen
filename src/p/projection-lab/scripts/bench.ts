@@ -5,10 +5,11 @@
  * - `… board <files…>` writes the pen's board from results; `run --board` keeps it current as results land
  * - `… watch --from <name> --to <name> --strategy <key> --out <dir>` renders one blend to a looping WebP, a contact sheet PNG and a per-frame table of the metrics, for an agent to judge from the table and open the sheet only on a flagged frame
  * - `… profile --pair "<from>|<to>" [--pair …] [--strategies a,b]` prints, per pair and over all, each stage of the check's wall time and share of the total, and the process start, as markdown; every flag of `run` that picks jobs applies, and with `--strategies raw,contour,own,both --steps 16 --depth 10` six pairs take about 90 s on the Mac
+ * - `… sample [--sample classes, default 4] [--out <file>] [--against <file>] [--jobs n]` runs every strategy on the first few trait classes, one pair each (clip kind, limited or not, aspects equal or not, read from each `ProjectionEntry`) locally at niced workers, prints a pass/fail table, and with `--against` a diff against a run `--out` saved earlier
  * - `… worker [--jobs n]` reads pair jobs as JSON lines on stdin and writes each pair's results as one line on stdout; `run` starts one per host
  */
 import * as R from 'https://esm.sh/remeda'
-import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, relative } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -21,6 +22,7 @@ import { type BenchJob, type BenchResult, benchResultSchema, canonical } from '.
 import { type PairJob, failedPair, jobsOf, measurePair, pairJobSchema, pairResultSchema } from './bench.pair'
 import { profile } from './bench.profile'
 import { report, summarize } from './bench.report'
+import { type SavedSample, samplePairs, sampleReport, savedOf, savedSampleSchema } from './bench.sample'
 import { watch } from './bench.watch'
 
 /** The process's time before any verb runs, module loading included */
@@ -78,11 +80,13 @@ const { positionals, values } = parseArgs({
 		strategy: { type: 'string' },
 		stage: { type: 'string' },
 		strategies: { type: 'string' },
-		steps: { type: 'string', default: '64' },
-		depth: { type: 'string', default: '14' },
+		steps: { type: 'string' },
+		depth: { type: 'string' },
 		view: { type: 'string', default: VIEW.join(',') },
 		via: { type: 'string', default: VIA },
-		jobs: { type: 'string', default: '1' },
+		jobs: { type: 'string' },
+		/** `sample`'s earlier run to diff against */
+		against: { type: 'string' },
 		board: { type: 'boolean' },
 	},
 })
@@ -123,8 +127,43 @@ const PAIR_FIELDS = ['from', 'to', 'steps', 'depth', 'view', 'via', 'stage'] as 
 const pairJobKey = (pair: PairJob) => JSON.stringify(R.pick(pair, PAIR_FIELDS))
 const jobKey = (job: BenchJob) => JSON.stringify(R.pick(job, [...PAIR_FIELDS, 'strategy']))
 
-const jobsFromFlags = () => {
+/** Every flag that shapes one pair's jobs, and which strategies apply between two projections */
+const SWEEP_GRID = { steps: 64, depth: 14 }
+
+/** `steps` and `depth` when no flag gives them: the sweep's, or a verb's own */
+const optionsFromFlags = (grid = SWEEP_GRID) => {
 	const names = PROJECTION_CATALOG.map((x) => x.name)
+	const [x = 0, y = 0, z = 0] = values.view.split(',').map(Number)
+	const via = listed('via', values.via, names)[0] ?? VIA
+	const [width, height] = values.stage?.split('x').map(Number) ?? []
+	const stage: BenchJob['stage'] = width && height ? [width, height] : undefined
+	if (values.stage && !stage) refuse(`--stage: ${values.stage} is not WIDTHxHEIGHT in px, like 600x600`)
+	const options = {
+		steps: Number(values.steps ?? grid.steps),
+		depth: Number(values.depth ?? grid.depth),
+		via,
+		stage,
+		view: [x, y, z] satisfies BenchJob['view'],
+	}
+	const strategies = listed('strategies', values.strategies, STRATEGY_KEYS)
+	const strategiesBetween = strategyLookup()
+	const applying = (from: string, to: string) => {
+		const between = strategiesBetween(from, to)
+		return strategies.filter((key) => between.includes(key))
+	}
+	return {
+		names,
+		options,
+		pairJob: (pair: { from: string; to: string }): PairJob => ({
+			...pair,
+			strategies: applying(pair.from, pair.to),
+			...options,
+		}),
+	}
+}
+
+const jobsFromFlags = () => {
+	const { names, pairJob } = optionsFromFlags()
 	const perFamily = Number(values['per-family'] ?? Infinity)
 	const chosen = values.projections
 		? listed('projections', values.projections, names)
@@ -135,20 +174,8 @@ const jobsFromFlags = () => {
 			)
 	// Catalog order, so each pair runs the way its board cell takes it
 	const projections = names.filter((name) => chosen.includes(name))
-	const [x = 0, y = 0, z = 0] = values.view.split(',').map(Number)
-	const via = listed('via', values.via, names)[0] ?? VIA
-	const [width, height] = values.stage?.split('x').map(Number) ?? []
-	const stage: BenchJob['stage'] = width && height ? [width, height] : undefined
-	if (values.stage && !stage) refuse(`--stage: ${values.stage} is not WIDTHxHEIGHT in px, like 600x600`)
-	const options = { steps: Number(values.steps), depth: Number(values.depth), via, stage }
-	const strategies = listed('strategies', values.strategies, STRATEGY_KEYS)
 	// Hash order, not random, so a rerun draws the same pairs and resumes, and a run cut short has covered the matrix evenly
 	const row = values.row && listed('row', values.row, names)[0]
-	const strategiesBetween = strategyLookup()
-	const applying = (from: string, to: string) => {
-		const between = strategiesBetween(from, to)
-		return strategies.filter((key) => between.includes(key))
-	}
 	return R.pipe(
 		values.pair
 			? values.pair.map((spec) => {
@@ -163,7 +190,7 @@ const jobsFromFlags = () => {
 		R.filter(({ from, to }) => !row || from === row || to === row),
 		R.sortBy(({ from, to }) => Bun.hash.crc32(`${from}|${to}`)),
 		R.take(Number(values.sample ?? Infinity)),
-		R.map((pair): PairJob => ({ ...pair, strategies: applying(pair.from, pair.to), ...options, view: [x, y, z] })),
+		R.map(pairJob),
 	)
 }
 
@@ -280,7 +307,7 @@ const run = async () => {
 }
 
 const work = async () => {
-	const count = Number(values.jobs)
+	const count = Number(values.jobs ?? 1)
 	if (count === 1) {
 		for await (const line of console)
 			if (line) process.stdout.write(`${JSON.stringify(measurePair(pairJobSchema.parse(JSON.parse(line))))}\n`)
@@ -350,8 +377,8 @@ const watching = async () => {
 		from,
 		to,
 		strategy,
-		steps: Number(values.steps),
-		depth: Number(values.depth),
+		steps: Number(values.steps ?? SWEEP_GRID.steps),
+		depth: Number(values.depth ?? SWEEP_GRID.depth),
 		view: [x, y, z],
 		via: listed('via', values.via, names)[0] ?? VIA,
 		stage,
@@ -359,10 +386,64 @@ const watching = async () => {
 	console.log((await watch(job, out).catch((error: unknown) => refuse(String(error)))).text)
 }
 
+/**
+ * The grid a sample checks at: one interval, the least a grid can be
+ * - measured on the Mac at 2 jobs, nice 10, all 33 classes: 463 s at 1 step and depth 14, 674 s at 4 steps and depth 6, 951 s at 16 steps and depth 10; the ends and the prepare of each strategy are most of it, so a grid alone cannot bring the sample under 2 minutes
+ * - what fits: `--sample 4`, the first 4 classes by the hash of their traits, took 79-106 s at this grid, run to run
+ * - one interval has no interior frame, so `frame ms` reads – and a fold, overlap or tear between the ends is not seen; `--steps` widens the grid
+ */
+const SAMPLE_GRID = { steps: 1, depth: 14 }
+
+/** Classes a sample covers when `--sample` is not given: the count that fits 2 minutes; `--sample 99` covers them all, at about 8 minutes */
+const SAMPLE_CLASSES = 4
+
+/** Workers on this machine, niced since Justin works on it, fed every job at once; the results come back in the order the pairs finish */
+const sampling = async () => {
+	const { pairJob, options } = optionsFromFlags(SAMPLE_GRID)
+	const classes = Number(values.sample ?? SAMPLE_CLASSES)
+	if (!Number.isSafeInteger(classes) || classes < 1)
+		refuse(`--sample is a count of classes, a positive integer (got ${values.sample})`)
+	const sample = samplePairs(classes)
+	const traitsOf = new Map(sample.map((x) => [`${x.from} → ${x.to}`, x.traits]))
+	const earlier: SavedSample | undefined = values.against
+		? savedSampleSchema.parse(JSON.parse(readFileSync(values.against, 'utf8')))
+		: undefined
+	const started = performance.now()
+	const proc = Bun.spawn(
+		[
+			'nice',
+			'-n',
+			'10',
+			process.execPath,
+			'--preload',
+			join(ROOT, PRELOAD),
+			import.meta.path,
+			'worker',
+			'--jobs',
+			values.jobs ?? '2',
+		],
+		{ stdin: 'pipe', stdout: 'pipe', stderr: 'inherit', cwd: ROOT },
+	)
+	for (const pair of sample) void proc.stdin.write(`${JSON.stringify(pairJob(pair))}\n`)
+	void proc.stdin.end()
+	const results: BenchResult[] = []
+	let pairs = 0
+	for await (const line of lines(proc.stdout)) {
+		if (!line.startsWith('{')) continue
+		results.push(...pairResultSchema.parse(JSON.parse(line)).results)
+		console.error(`${++pairs}/${sample.length} pairs · ${((performance.now() - started) / 1000).toFixed(0)} s`)
+	}
+	if (await proc.exited) refuse(`the worker exited ${proc.exitCode} after ${pairs} of ${sample.length} pairs`)
+	const now = savedOf(results, traitsOf, options)
+	if (values.out) writeFileSync(values.out, `${JSON.stringify(now, null, '\t')}\n`)
+	console.log(sampleReport(now, performance.now() - started, earlier))
+}
+
 const [verb, ...files] = positionals
 if (verb === 'run') await run()
 else if (verb === 'worker') await work()
 else if (verb === 'watch') await watching()
+else if (verb === 'sample') await sampling()
 else if (verb === 'profile') {
 	if (!values.pair?.length) refuse('--pair "<from>|<to>" is required, once per pair')
 	console.log(profile(jobsFromFlags(), STARTED_MS))
@@ -377,4 +458,4 @@ else if (verb === 'board') {
 			.map((result) => [jobKey(result), compact(summarize(result))] as const),
 	)
 	console.log(writeBoard(latest.values().toArray()))
-} else refuse(`One of: run, worker, report, board, watch, profile (got ${verb ?? 'nothing'})`)
+} else refuse(`One of: run, worker, report, board, watch, profile, sample (got ${verb ?? 'nothing'})`)
