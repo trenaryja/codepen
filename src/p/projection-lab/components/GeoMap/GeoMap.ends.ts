@@ -248,7 +248,63 @@ export const restClip = (entry: ProjectionEntry) => {
 	return moving(regionClip(region), ...offCutOf(cut, 0))
 }
 
-/** `entry` `away` from its own end, read in a frame turned to `aspect` rather than its own: its raw, its clip, its domain and what it keeps, re-aimed */
+/**
+ * Each point outside a rim `radius` radians round `center`, both [longitude, latitude] radians in the frame, moved along its parallel to the rim's nearest point there, never across the frame's antimeridian; where its parallel misses the rim, to the rim's top or bottom
+ * - along the parallel, not to the rim's nearest point: that one is undefined at the antipode, which an unturned end's cut runs through; the frame's antimeridian outline tucked there drew a chord across Orthographic's disc at t = 0+, an end jump of 14.6 px (Orthographic → Equirectangular), and a diamond across Littrow's square, 18.5 px (Wagner VII → Littrow)
+ * - no tuck of a far side onto its rim is continuous everywhere, a disc having no retraction onto its edge; this one breaks only along the frame's antimeridian, where the blend is cut anyway, unless the rim crosses it
+ */
+const ontoRim = (radius: number, [centerLongitude, centerLatitude]: Point) => {
+	// Sines of complements, so a 90° rim round the equator reads 0 exactly and its parallels reach ±90° up to the poles, where Craig's raw draws a line
+	const [cosRadius, sinCenter, cosCenter] = [
+		Math.sin(Math.PI / 2 - radius),
+		Math.sin(centerLatitude),
+		Math.sin(Math.PI / 2 - Math.abs(centerLatitude)),
+	]
+	return (longitude: number, latitude: number): Point => {
+		const ratio =
+			(cosRadius - Math.sin(latitude) * sinCenter) / (Math.sin(Math.PI / 2 - Math.abs(latitude)) * cosCenter)
+		// 0 / 0: a pole on a 90° rim round the equator
+		const cos = Number.isNaN(ratio) ? 0 : ratio
+		if (cos <= -1) return [longitude, latitude]
+		if (cos >= 1) return [centerLongitude, centerLatitude + Math.sign(latitude - centerLatitude) * radius]
+		const reach = Math.acos(cos)
+		/** Radians of longitude from `longitude` to `other`, the short way round */
+		const off = (other: number) => Math.abs(((longitude - other + 3 * Math.PI) % (2 * Math.PI)) - Math.PI)
+		if (off(centerLongitude) <= reach) return [longitude, latitude]
+		const [west, east] = [centerLongitude - reach, centerLongitude + reach]
+		if (west >= -Math.PI && east <= Math.PI) return [clampBetween(longitude, west, east), latitude]
+		// The rim's arc crosses the antimeridian: its nearer end
+		return [off(west) < off(east) ? west : east, latitude]
+	}
+}
+
+/**
+ * `entry`'s raw read from a frame by `toOwn`, its own frame's [0, 0] at `center` there, both radians, with each point outside what it shows drawn where its edge draws, so its far side lies on its outline; undefined when it shows the whole sphere
+ * - past a rim: onto the rim along the frame's parallel, as `ontoRim` moves it
+ * - past a limit or off a front: onto its edge along its own meridian, the nearest point of it where the edge runs along a parallel
+ * - the rim first: a point on a rim of at most 90° stays on it as the edge moves it toward its own equator; a wider rim and a limit together, which the catalog lacks, could leave the rim
+ */
+const tuckedRaw = (
+	{ cut: { rim }, limited, raw }: ProjectionEntry,
+	center: Point,
+	toOwn: (longitude: number, latitude: number) => readonly [number, number],
+): GeoRawProjection | undefined => {
+	const capped = rim !== undefined && rim < FAR
+	if (!capped && !limited) return
+	const rimmed = capped ? ontoRim(rim, center) : (longitude: number, latitude: number): Point => [longitude, latitude]
+	const [south, north] = limited?.edges ?? []
+	return (longitude, latitude) => {
+		const [ownLongitude, ownLatitude] = toOwn(...rimmed(longitude, latitude))
+		return raw(
+			ownLongitude,
+			south && north
+				? clampBetween(ownLatitude, latitudeAt(south, ownLongitude), latitudeAt(north, ownLongitude))
+				: ownLatitude,
+		)
+	}
+}
+
+/** `entry` `away` from its own end, read in a frame turned to `aspect` rather than its own: its raw, that raw `tucked` onto its edge when it shows less than the whole sphere, its clip, its domain and what it keeps, re-aimed */
 export const aimed = (entry: ProjectionEntry, aspect: RotationAngles, away: number) => {
 	const offset = composeRotations(entry.aspect, invertRotation(aspect))
 	const own = ownClip(entry)
@@ -265,6 +321,7 @@ export const aimed = (entry: ProjectionEntry, aspect: RotationAngles, away: numb
 		return {
 			entry,
 			raw,
+			tucked: tuckedRaw(entry, [0, 0], (longitude, latitude) => [longitude, latitude]),
 			clip: own,
 			domain,
 			keeps,
@@ -275,6 +332,7 @@ export const aimed = (entry: ProjectionEntry, aspect: RotationAngles, away: numb
 		}
 	const rotation = geoRotation(offset)
 	const unturn = (point: Point) => rotation.invert(point)
+	const [centerLongitude, centerLatitude] = unturn([0, 0])
 	/** A clip drawn in the end's own frame, re-aimed into this one */
 	const aim =
 		(clip: Clip): Clip =>
@@ -286,9 +344,12 @@ export const aimed = (entry: ProjectionEntry, aspect: RotationAngles, away: numb
 		entry,
 		domain: domain?.map((ring) => ring.map(unturn)),
 		raw: ((longitude, latitude) => raw(...viaDegrees(rotation, longitude, latitude))) satisfies GeoRawProjection,
+		tucked: tuckedRaw(entry, [centerLongitude / DEGREES, centerLatitude / DEGREES], (longitude, latitude) =>
+			viaDegrees(rotation, longitude, latitude),
+		),
 		keeps: keeps && ((longitude: number, latitude: number) => keeps(...viaDegrees(rotation, longitude, latitude))),
 		slit,
-		center: unturn([0, 0]),
+		center: [centerLongitude, centerLatitude] satisfies Point,
 		clip: aim(own),
 		aim,
 		offCuts: offCutOf(entry.cut, away, unturn),

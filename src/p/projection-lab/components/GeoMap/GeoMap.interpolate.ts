@@ -31,7 +31,6 @@ import {
 import { CONTOUR_LATITUDES, FAR, capRadius, contourReaches, luneReach } from './GeoMap.folds'
 import { holdOf } from './GeoMap.hold'
 import type { ProjectionEntry } from './GeoMap.projections'
-import { clampBetween } from './GeoMap.utils'
 
 export type ProjectionPair = { from: ProjectionEntry; to: ProjectionEntry; via: ProjectionEntry }
 export type ProjectionBlend = { projection: GeoProjection; notes: string[] }
@@ -73,15 +72,8 @@ const lune = ([reach = FAR]: readonly number[], slit: number) => ({
 	region: [ringBetween(...R.times(2, () => CONTOUR_LATITUDES.map(() => clearOfSlit(reach, slit))))],
 })
 
-/** PROTOTYPE: a 90° circle end with each meridian past its edge held at it: its map has no place there, so a point takes the nearest one it has; assumes the circle centered on the frame's */
-const edgeHeld = (end: Aimed): Aimed => {
-	if (Math.abs((end.entry.cut.rim ?? 0) - Math.PI / 2) > 1e-9) return end
-	const edge = Math.PI / 2
-	return {
-		...end,
-		raw: ((longitude, latitude) => end.raw(clampBetween(longitude, -edge, edge), latitude)) satisfies GeoRawProjection,
-	}
-}
+/** PROTOTYPE: an end that shows less than the whole sphere, each point past what it shows held on its edge: its map has no place there, so a point takes one of its edge's, as `tucked` moves it */
+const edgeHeld = (end: Aimed): Aimed => (end.tucked ? { ...end, raw: end.tucked } : end)
 
 /**
  * The lune with its edge at `reaches`, west then east per contour latitude, so one bad latitude doesn't crop them all
@@ -306,7 +298,7 @@ export const CUTS = {
 	edge: {
 		label: 'Edge',
 		blurb:
-			"PROTOTYPE: Raw lerp, with a 90° circle end's meridians past its edge held at it, so the far side shrinks into that end's edge over the whole blend.",
+			'PROTOTYPE: Raw lerp, with each end that shows less than the whole sphere (a rim, a limit, a front) holding every point past what it shows on its edge, along its parallel past a rim and its meridian past a limit, so its far side shrinks into its outline over the whole blend.',
 		prepare: lerped(edgeHeld),
 	},
 	contour: {
