@@ -41,17 +41,19 @@ Computed from the projection, never hand-labelled; `ProjectionEntry` holds the r
 
 ### Artifacts
 
-What a person sees go wrong. Each one gets a detector that agrees with the eye before the box trusts it.
+What a person sees go wrong. Each one gets a detector that agrees with the eye before the box trusts it. A quote is the user's own words; an entry without one is the bench's word for something he saw under another name.
 
-- **End jump**: the picture changes visibly between an end and the frame a hair inside it (t = 0 to 0.00001, 0.99999 to 1).
+- **End jump**: the picture changes visibly between an end and the frame a hair inside it (t = 0 to 0.00001, 0.99999 to 1). "That .999 to 1 jump is extremely detectable as a human"; "that random jump from 0 to 0.001".
+  - **Stroke shift**, **graticule segment**: its faint forms, a line nudged or a graticule piece moved or gone. "The only two I'm seeing anything happening is 'strok shift' and 'graticule segment'. theyre subtle but there."
 - **Refit**: an end jump where the whole map rescales or shifts.
 - **Pop**: a stroke or region that jumps between two neighboring frames mid-blend.
-- **Tear**: neighboring points on the sphere land far apart with no cut there to explain it.
-- **Fold**: part of the map turns over onto itself.
+- **Tear**: neighboring points on the sphere land far apart with no cut there to explain it. "See which ones transition cleanly and which ones tear."
+- **Fold**: part of the map turns over onto itself. "Where it fails: tears, folds, a wedge."
+- **Wedge**: a notch cut out of the map, where a conic's apex opens. "Tears, folds, a wedge."
 - **Overlap**: two parts of the sphere draw on the same place, one sliding over or under the other.
 - **Open fill**: a land or sphere outline left open, which fills shut with a straight chord.
-- **Stray line**: a stroke that follows no feature of either end.
-- **Vanishing line**: a stroke that appears or disappears part-way through.
+- **Stray line**: a stroke that follows no feature of either end; at one end it is the line that jumps in and out. "A horizontal line jumps in and out. Right in the middle of the map."
+- **Vanishing line**: a stroke that appears or disappears part-way through; the same sighting as a stray line seen across frames.
 
 ## Principles
 
