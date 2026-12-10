@@ -402,8 +402,8 @@ const shapeChange = (near: Sampled, end: Sampled, endInk: Float32Array, size: re
 	return { fit: Math.max(...corners), shape: changedRegion(endInk, inkOf(lined, size), size, INK_SHADING).mass }
 }
 
-/** Each end's jump, then, unless one jumped, the grid frames' diagnoses: all of a job but its pop search */
-export const surveyJob = ({ job, size, prepareMs, frameAt, sampledAt }: Prepared) => {
+/** Each end's jump, then, unless one jumped (or `whole`), the grid frames' diagnoses: all of a job but its pop search */
+export const surveyJob = ({ job, size, prepareMs, frameAt, sampledAt }: Prepared, whole = false) => {
 	const ends = [0, 1].map((end) => {
 		const endFrame = sampledAt(end)
 		const endInk = inkOf(endFrame.drawing, size)
@@ -420,7 +420,7 @@ export const surveyJob = ({ job, size, prepareMs, frameAt, sampledAt }: Prepared
 		}
 	})
 	// The job has failed already, and over 240 pairs skipping the grid then cut the bench's time by 79%
-	if (ends.some(endJumps)) return { frames: [], pops: [], ends, prepareMs }
+	if (!whole && ends.some(endJumps)) return { frames: [], pops: [], ends, prepareMs }
 	const frames: z.infer<typeof frameSchema>[] = []
 	let tracked: number[][] | undefined
 	for (const step of R.range(0, job.steps + 1)) {

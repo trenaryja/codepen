@@ -3,6 +3,7 @@
  * - `bun --preload ./penx/preload.ts src/p/projection-lab/scripts/bench.ts run --out <file>` deploys to `--hosts` over ssh, shards the pairs and appends results; rerun to resume
  * - `… report <file>` prints the rankings as markdown
  * - `… board <files…>` writes the pen's board from results; `run --board` keeps it current as results land
+ * - `… watch --from <name> --to <name> --strategy <key> --out <dir>` renders one blend to a looping WebP, a contact sheet PNG and a per-frame table of the metrics, for an agent to judge from the table and open the sheet only on a flagged frame
  * - `… worker [--jobs n]` reads pair jobs as JSON lines on stdin and writes each pair's results as one line on stdout; `run` starts one per host
  */
 import * as R from 'https://esm.sh/remeda'
@@ -18,6 +19,7 @@ import { compact, writeBoard } from './bench.board'
 import { type BenchJob, type BenchResult, benchResultSchema, canonical } from './bench.measure'
 import { type PairJob, failedPair, jobsOf, measurePair, pairJobSchema, pairResultSchema } from './bench.pair'
 import { report, summarize } from './bench.report'
+import { watch } from './bench.watch'
 
 const ROOT = join(import.meta.dir, '../../../..')
 const PRELOAD = 'penx/preload.ts'
@@ -64,6 +66,10 @@ const { positionals, values } = parseArgs({
 		row: { type: 'string' },
 		'per-family': { type: 'string' },
 		sample: { type: 'string' },
+		/** `watch`'s pair and strategy */
+		from: { type: 'string' },
+		to: { type: 'string' },
+		strategy: { type: 'string' },
 		stage: { type: 'string' },
 		strategies: { type: 'string' },
 		steps: { type: 'string', default: '64' },
@@ -312,9 +318,36 @@ const work = async () => {
 	await Promise.all(pumps)
 }
 
+const watching = async () => {
+	const names = PROJECTION_CATALOG.map((x) => x.name)
+	const [from, to] = [values.from, values.to].map(
+		(name, i) =>
+			listed(i ? 'to' : 'from', name ?? refuse(`--${i ? 'to' : 'from'} <name> is required`), names).slice(0, 1)[0],
+	)
+	const strategy = listed('strategy', values.strategy ?? refuse('--strategy <key> is required'), STRATEGY_KEYS)[0]
+	const out = values.out ?? refuse('--out <dir> is required: the clip, sheet and table are written there')
+	const [x = 0, y = 0, z = 0] = values.view.split(',').map(Number)
+	const [width, height] = values.stage?.split('x').map(Number) ?? []
+	if (values.stage && (!width || !height)) refuse(`--stage: ${values.stage} is not WIDTHxHEIGHT in px, like 600x600`)
+	if (!from || !to || !strategy) return refuse('--from, --to and --strategy each name one')
+	const stage: BenchJob['stage'] = width && height ? [width, height] : undefined
+	const job: BenchJob = {
+		from,
+		to,
+		strategy,
+		steps: Number(values.steps),
+		depth: Number(values.depth),
+		view: [x, y, z],
+		via: listed('via', values.via, names)[0] ?? VIA,
+		stage,
+	}
+	console.log((await watch(job, out).catch((error: unknown) => refuse(String(error)))).text)
+}
+
 const [verb, ...files] = positionals
 if (verb === 'run') await run()
 else if (verb === 'worker') await work()
+else if (verb === 'watch') await watching()
 else if (verb === 'report') report(files[0] ?? refuse('report <file>: the results file a run wrote'))
 else if (verb === 'board') {
 	if (!files.length) refuse('board <files…>: the results files runs wrote')
@@ -326,4 +359,4 @@ else if (verb === 'board') {
 			.map((result) => [jobKey(result), compact(summarize(result))] as const),
 	)
 	console.log(writeBoard(latest.values().toArray()))
-} else refuse(`One of: run, worker, report, board (got ${verb ?? 'nothing'})`)
+} else refuse(`One of: run, worker, report, board, watch (got ${verb ?? 'nothing'})`)
