@@ -21,8 +21,34 @@ const ORIENTATION_POINTS = [
 	...R.range(0, 8).map((step) => [0.2 * Math.cos(step * (Math.PI / 4)), 0.2 * Math.sin(step * (Math.PI / 4))]),
 ] as const
 
+/** Radians a stencil arm must span before a jump can be told from a collapse to a point */
+const JUMP_FLOOR = 1e-9
+/** The ratio of an arm's span at a stencil step to its span at half the step that a continuous raw keeps: 2 where smooth, up to 4 at a stationary point, √2 at a √-tip such as a pole */
+const SMOOTH_RATIOS = [1.2, 6] as const
+
+/**
+ * Whether `raw` jumps across a stencil `FOLD_STEP` wide at a point, as across a cut: an arm that lands on another side of one spans as far at half the step, so a smooth raw's ratio of the two leaves SMOOTH_RATIOS
+ * - a jump is a cut, never a fold: a polyhedral end's own seam along a sample's parallel (Dodecahedral's, along its equator past 159°) read a fold over its whole length, cutting the end's own picture short at its end (Littrow → Dodecahedral, Cap: reach 159° at t = 1 - 1e-8)
+ */
+const jumpsAt = (raw: GeoRawProjection, longitude: number, latitude: number) => {
+	const center = raw(longitude, latitude)
+	const span = ([x = 0, y = 0]: readonly number[]) => Math.hypot(x - center[0], y - center[1])
+	return [
+		[FOLD_STEP, 0],
+		[-FOLD_STEP, 0],
+		[0, FOLD_STEP],
+		[0, -FOLD_STEP],
+	].some(([east = 0, north = 0]) => {
+		const full = span(raw(longitude + east, latitude + north))
+		if (!(full > JUMP_FLOOR)) return false
+		const ratio = full / span(raw(longitude + east / 2, latitude + north / 2))
+		return !(ratio >= SMOOTH_RATIOS[0]) || !(ratio <= SMOOTH_RATIOS[1])
+	})
+}
+
 /**
  * Whether `raw` folds (or fails) at a point, judged against the orientation most points round the center have; a collapse to zero area, as where both ends hold a latitude, draws nothing to fold
+ * - never across a jump (`jumpsAt`), a cut that the blend's picture ends on and no fold
  * - never where the stencil reaches past ±π, where no raw is read: Ginzburg IX's raw wrapped there and read a fold 1.2e-5 short of Cubic's slit, cutting a meridian 1e-6 short of Cubic's end
  */
 const foldTest = (raw: GeoRawProjection) => {
@@ -31,8 +57,12 @@ const foldTest = (raw: GeoRawProjection) => {
 		Math.sign(
 			R.sumBy(ORIENTATION_POINTS, ([longitude = 0, latitude = 0]) => Math.sign(area(longitude, latitude)) || 0),
 		) || 1
-	return (longitude: number, latitude: number) =>
-		Math.abs(longitude) + FOLD_STEP <= Math.PI && !(area(longitude, latitude) * sign >= 0)
+	return (longitude: number, latitude: number) => {
+		if (Math.abs(longitude) + FOLD_STEP > Math.PI) return false
+		const signed = area(longitude, latitude) * sign
+		// Off the map (NaN) folds; a negative area across a jump does not
+		return Number.isNaN(signed) || (signed < 0 && !jumpsAt(raw, longitude, latitude))
+	}
 }
 
 /** The longitude where the blend first folds, at any latitude */
