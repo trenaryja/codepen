@@ -1,4 +1,4 @@
-import { type GeoProjection, geoStream } from 'https://esm.sh/d3-geo'
+import type { GeoProjection } from 'https://esm.sh/d3-geo'
 import * as R from 'https://esm.sh/remeda'
 import { z } from 'https://esm.sh/zod'
 import { inCatalogOrder, type strategyLookup } from '../Board.status'
@@ -6,8 +6,9 @@ import { diagnoseProjection } from '../components/GeoMap/GeoMap.diagnose'
 import type { ProjectedRun } from '../components/GeoMap/GeoMap.draw'
 import { STRATEGY_KEYS, strategyOf } from '../components/GeoMap/GeoMap.interpolate'
 import { HEIGHT, LAYERS, WIDTH, drawOnStage, pairOf } from '../stage'
-import { DEGREES } from '../utils/rotation.utils'
 import { changedRegion, inkChange, inkOf, landShareOf } from './bench.ink'
+import { type Meter, lap } from './bench.meter'
+import { meanMotion, trackedPositions } from './bench.motion'
 import { outlineRatioOf, solidityOf, spreadOf, topShareOf } from './bench.shape'
 import { FAR_PX, type Samples, hausdorff, nearest, sampleDrawing } from './bench.strokes'
 
@@ -139,39 +140,6 @@ export const benchResultSchema = benchJobSchema.extend({
 })
 export type BenchResult = z.infer<typeof benchResultSchema>
 
-/** Points spread evenly over the sphere (a Fibonacci lattice) whose screen positions say how fast the map moves; distance between strokes can't, since a stroke sliding along itself reads as still */
-const TRACKED = R.times(2000, (i): [number, number] => {
-	const height = 1 - (2 * (i + 0.5)) / 2000
-	const turn = i * Math.PI * (3 - Math.sqrt(5))
-	return [Math.atan2(Math.sin(turn), Math.cos(turn)) * DEGREES, Math.asin(height) * DEGREES]
-})
-
-/** Where each tracked point lands on screen, NaN where the clip hides it */
-const trackedPositions = (projection: GeoProjection) =>
-	TRACKED.map((coordinates) => {
-		let position = [NaN, NaN]
-		const sink = {
-			point: (x: number, y: number) => void (position = [x, y]),
-			lineStart: () => {},
-			lineEnd: () => {},
-			polygonStart: () => {},
-			polygonEnd: () => {},
-		}
-		geoStream({ type: 'Point', coordinates }, projection.stream(sink))
-		return position
-	})
-
-const onStage = ([x = NaN, y = NaN]: readonly number[], [width, height]: readonly [number, number]) =>
-	x >= 0 && y >= 0 && x <= width && y <= height
-
-/** Mean px the tracked points visible in both frames moved between them; one pair of frames' share of the map's on-screen speed */
-const meanMotion = (from: number[][], to: number[][], size: readonly [number, number]) => {
-	const moves = R.zip(from, to)
-		.filter(([a, b]) => [...a, ...b].every(Number.isFinite) && (onStage(a, size) || onStage(b, size)))
-		.map(([[ax = 0, ay = 0], [bx = 0, by = 0]]) => Math.hypot(bx - ax, by - ay))
-	return moves.length ? R.mean(moves) : 0
-}
-
 /** A frame as the checks read it: its projection and drawing, and what building and drawing it took */
 type Framed = {
 	t: number
@@ -184,16 +152,19 @@ type Framed = {
 }
 /** A frame with its strokes sampled */
 type Sampled = Framed & { samples: Samples }
+/** A frame as the pop search bisects it: its strokes sampled, nothing else drawn */
+type Stroked = { t: number; samples: Samples }
 
 /**
  * The ends' frames a pair's jobs have drawn, held by whoever runs the pair
- * - `hits`: the draws a job saved by reading the frame a sibling drew
+ * - `hits`: the draws a job saved by reading the frame a sibling drew; `meter`: where a profile has each job's work timed
  */
-export type EndFrames = { frames: Map<string, Sampled>; hits: number }
-export const endFrames = (): EndFrames => ({ frames: new Map(), hits: 0 })
+export type EndFrames = { frames: Map<string, Sampled>; hits: number; meter?: Meter }
+export const endFrames = (meter?: Meter): EndFrames => ({ frames: new Map(), hits: 0, meter })
 
 /** A job's strategy prepared on its pair, drawing any t as a frame on the job's stage; `ends` shared across a pair's jobs draws the end a turn rests in once for all their cuts */
 export const prepareJob = (job: BenchJob, ends: EndFrames = endFrames()) => {
+	const { meter } = ends
 	const draw = strategyOf(job.strategy).prepare(pairOf(job.from, job.to, job.via))
 	// The hold reads on first draw, each of Via's legs on its own; the same draws again cost only their builds
 	const timedDraws = () => {
@@ -207,8 +178,10 @@ export const prepareJob = (job: BenchJob, ends: EndFrames = endFrames()) => {
 		const start = performance.now()
 		const { projection } = draw(t, job.view)
 		const built = performance.now()
+		if (meter) meter.build += built - start
 		const unfitted = projection.scale()
 		const drawing = drawOnStage(projection, LAYERS, { size })
+		if (meter) meter.draw += performance.now() - built
 		return {
 			t,
 			projection,
@@ -220,7 +193,7 @@ export const prepareJob = (job: BenchJob, ends: EndFrames = endFrames()) => {
 	}
 	const sampling = (t: number) => {
 		const frame = drawAt(t)
-		return { ...frame, samples: sampleDrawing(frame.drawing, size) }
+		return { ...frame, samples: lap(meter, 'sample', () => sampleDrawing(frame.drawing, size)) }
 	}
 	// A turn's rest, the end it holds the globe in (Turn first's start, Turn last's target), is drawn by no cut: its blend notes `turning`, and every cut of that turn draws it alike
 	// Every other end's frame is its cut's own, though a cut's ends may match another's: nothing here proves it, so each draws its own
@@ -239,8 +212,17 @@ export const prepareJob = (job: BenchJob, ends: EndFrames = endFrames()) => {
 		ends.frames.set(key, drawn)
 		return drawn
 	}
+	// The pop search reads strokes only: a frame it bisects to skips the borders, the layer most costly to draw and the one only the ink reads
+	const strokesAt = (t: number): Stroked => {
+		if (t === 0 || t === 1) return sampledAt(t)
+		const { borders: _, ...strokes } = LAYERS
+		const { projection } = lap(meter, 'build', () => draw(t, job.view))
+		const drawing = lap(meter, 'draw', () => drawOnStage(projection, strokes, { size }))
+		return { t, samples: lap(meter, 'sample', () => sampleDrawing({ ...drawing, borders: [] }, size)) }
+	}
+	const buildAt = (t: number) => lap(meter, 'build', () => draw(t, job.view))
 	const frameAt = (t: number) => (t === 0 || t === 1 ? sampledAt(t) : drawAt(t))
-	return { job, size, prepareMs, frameAt, sampledAt }
+	return { job, size, prepareMs, frameAt, sampledAt, strokesAt, buildAt, meter }
 }
 export type Prepared = ReturnType<typeof prepareJob>
 
@@ -319,31 +301,31 @@ const shapeChange = (
 
 /** Each end's jump, then, unless one jumped (or `whole`), the grid frames' diagnoses: all of a job but its pop search; `diagnose` lets a caller time them */
 export const surveyJob = (
-	{ job, size, prepareMs, frameAt, sampledAt }: Prepared,
+	{ job, size, prepareMs, frameAt, sampledAt, buildAt, meter }: Prepared,
 	whole = false,
 	diagnose = diagnoseProjection,
 ) => {
 	const ends = [0, 1].map((end) => {
 		const endFrame = sampledAt(end)
-		const endInk = inkOf(endFrame.drawing, size)
+		const endInk = lap(meter, 'raster', () => inkOf(endFrame.drawing, size))
 		let [moved, region, ink] = [{ px: 0 }, { mass: 0 }, { ink: 0, x: 0, y: 0 }]
 		let [fit, shape] = [0, 0]
 		let judged = false
 		for (const [i, depth] of END_DEPTHS.entries()) {
 			const t = Math.abs(end - depth)
-			// Once the verdict is settled a frame is still drawn, as a strategy that throws in it errors the job; it is not sampled or inked
+			// Once the verdict is settled a frame is still built, as a strategy that throws in it errors the job; it is not fitted, drawn, sampled or inked
 			if (judged) {
-				frameAt(t)
+				buildAt(t)
 				continue
 			}
 			// Only the first depth is compared stroke by stroke, so only it is sampled
 			let near: Framed
 			if (i === 0) {
 				const sampled = sampledAt(t)
-				const across = inkAcross(sampled, endFrame, size, new Map([[endFrame, endInk]]))
+				const across = lap(meter, 'raster', () => inkAcross(sampled, endFrame, size, new Map([[endFrame, endInk]])))
 				;[moved, region, ink, near] = [across.moved, across.region, R.pick(across, ['ink', 'x', 'y']), sampled]
 			} else near = frameAt(t)
-			const change = shapeChange(near, { frame: endFrame, ink: endInk }, size, whole)
+			const change = lap(meter, 'raster', () => shapeChange(near, { frame: endFrame, ink: endInk }, size, whole))
 			fit = Math.max(fit, change.fit)
 			shape = Math.max(shape, change.shape)
 			// The verdict reads the most over the depths, so the first depth to show a jump settles it
@@ -371,7 +353,7 @@ export const surveyJob = (
 			coverage: diagnosis.coverage,
 			shown: diagnosis.shown,
 			solidity: solidityOf(frame.drawing.sphere),
-			landShare: landShareOf(frame.drawing, size),
+			landShare: lap(meter, 'raster', () => landShareOf(frame.drawing, size)),
 			topShare: topShareOf(frame.drawing.land),
 			outlineRatio: outlineRatioOf(frame.drawing.sphere),
 			sizeAfter,
@@ -415,27 +397,28 @@ const INK_WIDTH = 2e-6
  * - motion when the gap closes under POP_PX, or its projected floor (`MOTION_FLOOR`) does
  * - `depth` halvings cap the search, and under 2 refuses since the cap rule compares two halvings: a gap then at `CAP_KEEPS` of its px two halvings before is a pop, a gap still shrinking is motion
  */
-export const searchPops = ({ job, size, sampledAt }: Prepared) => {
+export const searchPops = ({ job, size, strokesAt, sampledAt, meter }: Prepared) => {
 	if (job.depth < 2)
 		throw new Error(
 			`searchPops: depth ${job.depth} is under 2, where no gap can be told a jump from motion; pass --depth 2 or more`,
 		)
 	const pops: z.infer<typeof popSchema>[] = []
-	let previous: Sampled | undefined
+	let previous: Stroked | undefined
 	for (const step of R.range(0, job.steps + 1)) {
-		const frame = sampledAt(step / job.steps)
+		const frame = strokesAt(step / job.steps)
 		let [low, high] = [previous, frame]
 		previous = frame
 		if (!low) continue
-		let gap = hausdorff(low.samples, high.samples)
+		const far = (a: Samples, b: Samples, over?: number) => lap(meter, 'compare', () => hausdorff(a, b, over))
+		let gap = far(low.samples, high.samples)
 		const gaps = [gap.px]
 		let standing = 0
 		let settled: 'pop' | 'motion' | undefined
 		for (let level = 1; level <= job.depth && !settled; level++) {
-			const mid = sampledAt((low.t + high.t) / 2)
-			const left = hausdorff(low.samples, mid.samples)
+			const mid = strokesAt((low.t + high.t) / 2)
+			const left = far(low.samples, mid.samples)
 			// Only a right half wider than the left is followed, so its distance need only be exact past the left's
-			const right = hausdorff(mid.samples, high.samples, left.px)
+			const right = far(mid.samples, high.samples, left.px)
 			;[low, high, gap] = left.px >= right.px ? [low, mid, left] : [mid, high, right]
 			const before = gaps.at(-1) ?? 0
 			gaps.push(gap.px)
@@ -449,12 +432,13 @@ export const searchPops = ({ job, size, sampledAt }: Prepared) => {
 		const [t, width] = [(low.t + high.t) / 2, high.t - low.t]
 		// Settled as a pop, narrowed past the settling only to read its ink, which a wide interval's motion would swell
 		while (high.t - low.t > INK_WIDTH) {
-			const mid = sampledAt((low.t + high.t) / 2)
-			const left = hausdorff(low.samples, mid.samples)
-			const right = hausdorff(mid.samples, high.samples, left.px)
+			const mid = strokesAt((low.t + high.t) / 2)
+			const left = far(low.samples, mid.samples)
+			const right = far(mid.samples, high.samples, left.px)
 			;[low, high] = left.px >= right.px ? [low, mid] : [mid, high]
 		}
-		const across = inkAcross(low, high, size)
+		const [lowFrame, highFrame] = [sampledAt(low.t), sampledAt(high.t)]
+		const across = lap(meter, 'raster', () => inkAcross(lowFrame, highFrame, size))
 		pops.push({ t, ...gap, width, ink: across.moved.ink, area: across.pixels, mass: across.region.mass })
 	}
 	return pops
