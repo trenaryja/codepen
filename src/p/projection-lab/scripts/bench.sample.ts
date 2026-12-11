@@ -188,11 +188,12 @@ export const sampleReport = (now: SavedSample, wallMs: number, earlier?: SavedSa
 			const [after, before] = [now.pairs[key], earlier.pairs[key]]
 			if (!after) return ''
 			if (!before) return `- ${key}: new in the sample, ${after.clean ? 'passes' : 'FAILS'}`
+			// A strategy a run left unsearched reads unclean though its pops were never looked for, and which are left unsearched follows the frame times the pick's speed tie reads: only a strategy both runs searched has a classification to compare
 			const flips = R.keys(after.tried).map((strategy) => {
 				const [a, b] = [after.tried[strategy], before.tried[strategy]]
-				return !b || a?.clean === b.clean
+				return !a?.searched || !b?.searched || a.clean === b.clean
 					? ''
-					: `${strategy} ${b.clean ? 'clean' : 'unclean'} → ${a?.clean ? 'clean' : 'unclean'}`
+					: `${strategy} ${b.clean ? 'clean' : 'unclean'} → ${a.clean ? 'clean' : 'unclean'}`
 			})
 			const [msAfter, msBefore] = [pickMs(after), pickMs(before)]
 			// Under 15% is run-to-run noise on the Mac, the width the pick's own speed tie uses
