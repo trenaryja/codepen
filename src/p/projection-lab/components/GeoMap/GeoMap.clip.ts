@@ -254,10 +254,54 @@ export const spanned =
  */
 const STUB = 1e-9
 
+/** Radians a ring vertex may lie off the arc its neighbors span and still be dropped, a tenth of CLIP_EPSILON */
+const COLLINEAR = 1e-7
+/** Degrees of longitude a merged edge spans at most: past it a ring turning round a pole loses which way it winds */
+const MERGE_SPAN = 30
+
+/**
+ * `ring` without the vertices its edges run straight through, each edge spanning at most MERGE_SPAN of longitude: the polygon clip tests every streamed point against every edge
+ * - a ring round a pole, as a limited end's edge at it, carried a vertex every 5° of longitude within 1e-6 rad of the pole: 72 of Hammer → Conic conformal's 149, now 13 of 90, none moved off its edge by over COLLINEAR
+ */
+const thinned = (ring: Ring): Ring => {
+	const vectors = ring.map(cartesian)
+	const last = ring.length - 1
+	// A vertex another shares stays put: where two slits meet tip to tip, Interrupted sinusoidal's lobes touch there
+	const counts = new Map<string, number>()
+	for (const point of ring.slice(0, last)) counts.set(String(point), (counts.get(String(point)) ?? 0) + 1)
+	const kept = [0]
+	for (let i = 1; i < last; i++) {
+		const [from, to] = [kept.at(-1) ?? 0, i + 1]
+		const [start, end] = [vectors[from], vectors[to]]
+		const span = Math.abs((((ring[to]?.[0] ?? 0) - (ring[from]?.[0] ?? 0) + 540) % 360) - 180)
+		const normal = start && end && dot(start, end) > 0 ? cross(start, end) : undefined
+		const length = normal ? Math.hypot(...normal) : 0
+		const straight =
+			normal !== undefined &&
+			start !== undefined &&
+			end !== undefined &&
+			length > STUB &&
+			span <= MERGE_SPAN &&
+			R.range(from + 1, i + 1).every((j) => {
+				const vertex = vectors[j]
+				return (
+					vertex !== undefined &&
+					counts.get(String(ring[j])) === 1 &&
+					Math.abs(dot(normal, vertex)) <= COLLINEAR * length &&
+					dot(cross(start, vertex), normal) >= 0 &&
+					dot(cross(vertex, end), normal) >= 0
+				)
+			})
+		if (!straight) kept.push(i)
+	}
+	const keeping = new Set(kept)
+	return [...ring.filter((_, i) => keeping.has(i)), ...ring.slice(last)]
+}
+
 /** Each ring its own polygon, a hole bridged into the ring round it: in one polygon, rings after the first read as holes. The sphere draws the rings unbridged, so no rim runs along a bridge */
 export const polygonClip = (region: readonly Ring[]): Clip => {
 	const rings = region.map((ring) => ring.filter((point, i) => !i || geoDistance(ring[i - 1] ?? point, point) >= STUB))
-	const clip = geoClipPolygon({ type: 'MultiPolygon', coordinates: bridged(rings).map((ring) => [ring]) })
+	const clip = geoClipPolygon({ type: 'MultiPolygon', coordinates: bridged(rings.map(thinned)).map((ring) => [ring]) })
 	return (sink) => {
 		// Each polygon's clip opens and closes the sink on its own: one closing inside another's left that one's later rings open, their last edge a chord across Interrupted's lobes
 		let depth = 0
