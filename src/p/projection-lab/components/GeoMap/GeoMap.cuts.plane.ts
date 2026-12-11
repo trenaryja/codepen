@@ -23,6 +23,7 @@ import {
 import { CONTOUR_LATITUDES, FAR, capRadius, contourReaches } from './GeoMap.folds'
 import { holdOf } from './GeoMap.hold'
 import type { ProjectionEntry } from './GeoMap.projections'
+import type { Ring } from './GeoMap.utils'
 
 export type ProjectionPair = { from: ProjectionEntry; to: ProjectionEntry; via: ProjectionEntry }
 export type ProjectionBlend = { projection: GeoProjection; notes: string[] }
@@ -120,9 +121,13 @@ export const ownCuts: Shape = {
 		}
 		const slit = frameSlit(frame)
 		const contoured = contour(edges, slit)
-		const region = cutsShort(edges, slit) ? within(contoured.region, cutter.clip) : []
+		const region = cutsShort(edges, slit) ? capped(frame, within(contoured.region, cutter.clip)) : []
 		return {
-			projection: projectBlend(blend, frame, region.length ? regionClip(region, slit) : cutter.clip),
+			projection: projectBlend(
+				blend,
+				frame,
+				region.length ? regionClip(region, slit) : withWholeRims(frame, cutter.clip),
+			),
 			notes: [`cut on ${cutter.entry.name}'s seams`, ...contoured.notes],
 		}
 	},
@@ -144,6 +149,37 @@ const glued = (longitude: number) => {
 /** A rimmed end's raw with the frame's slit glued shut; any other keeps it, its seam already there */
 const slitClosed = (end: Aimed): GeoRawProjection =>
 	end.entry.cut.rim === undefined ? end.raw : (longitude, latitude) => end.raw(glued(longitude), latitude)
+
+/** Radians of the widest rim a frame keeps clear of its own slit */
+const WIDEST_RIM = Math.PI - 2.25 * (Math.PI - clearOfSlit(Math.PI))
+
+/** Each end with a rim in the frame, and the radius it has there */
+const rimmedEnds = ({ from, to, t }: Frame) =>
+	(
+		[
+			[from, t],
+			[to, 1 - t],
+		] as const
+	).flatMap(([end, away]) => (end.entry.cut.rim === undefined ? [] : { end, own: rimRadius(end.entry.cut, away) }))
+
+/**
+ * The circle clips, at the widest rim the frame's slit leaves, of each end whose rim shows the whole sphere but a hair
+ * - a blend drawn without it filled land the other way up from t = 0+, its end drawing Wiechel's 1.7e-5 rad rim (Wiechel → Icosahedral, Raw, Contour, Own after: shape 49189)
+ */
+const wholeRims = (frame: Frame) =>
+	rimmedEnds(frame).flatMap(({ end, own }) =>
+		own !== undefined && own <= WIDEST_RIM ? [] : [end.aim(geoClipCircle(WIDEST_RIM))],
+	)
+
+/** `clip` with `wholeRims`' circles ahead of it */
+const withWholeRims =
+	(frame: Frame, clip: Clip): Clip =>
+	(sink) =>
+		[...wholeRims(frame), clip].reduceRight((stream, next) => next(stream), sink)
+
+/** `region` cut by `wholeRims`' circles, as one polygon clip, so fills keep their winding */
+const capped = (frame: Frame, region: readonly Ring[]) =>
+	wholeRims(frame).reduce((kept, clip) => within(kept, clip), region)
 
 /** Contour's fold-free region cut down to both ends' domains and circle ends' rims, as one polygon clip */
 export const bothCuts: Shape = {
@@ -171,19 +207,10 @@ export const bothCuts: Shape = {
 		const cutters = cuttersOf(frame)
 		// Without a cutter the cap holds the rims, and no slit opens for them to show
 		if (!cutters.length) return ownCuts.draw(frame, blend, edges)
-		const widestRim = Math.PI - 2.25 * (Math.PI - clearOfSlit(Math.PI))
-		const rimmed = (
-			[
-				[frame.from, frame.t],
-				[frame.to, 1 - frame.t],
-			] as const
-		).flatMap(([end, away]) => (end.entry.cut.rim === undefined ? [] : { end, own: rimRadius(end.entry.cut, away) }))
-		const rims = rimmed.flatMap(({ end, own }) =>
-			own !== undefined && own <= widestRim ? [end.aim(geoClipCircle(own))] : [],
+		const rims = rimmedEnds(frame).flatMap(({ end, own }) =>
+			own !== undefined && own <= WIDEST_RIM ? [end.aim(geoClipCircle(own))] : [],
 		)
-		const caps = rimmed.flatMap(({ end, own }) =>
-			own !== undefined && own <= widestRim ? [] : [end.aim(geoClipCircle(widestRim))],
-		)
+		const caps = wholeRims(frame)
 		const slit = frameSlit(frame)
 		const contoured = contour(edges, slit)
 		// The region already keeps inside the frame's own slit; cutting it there again only costs vertices
@@ -244,10 +271,12 @@ export const clippedTo = (edges: (blend: GeoRawProjection) => readonly (() => nu
 	draw: (frame, blend, reaches) => {
 		const slit = frameSlit(frame)
 		const { notes, region } = cut(reaches, slit)
-		return {
-			projection: projectBlend(blend, frame, cutsShort(reaches, slit) ? regionClip(region, slit) : geoClipAntimeridian),
-			notes,
-		}
+		const kept = capped(frame, region)
+		const clip =
+			kept.length && (cutsShort(reaches, slit) || wholeRims(frame).length)
+				? regionClip(kept, slit)
+				: withWholeRims(frame, geoClipAntimeridian)
+		return { projection: projectBlend(blend, frame, clip), notes }
 	},
 })
 
@@ -260,7 +289,7 @@ export const lerped =
 				const placed = frameAt(from, to, t, view)
 				const frame = { ...placed, from: held(placed.from), to: held(placed.to) }
 				return interpolate(frame, t, (blend) => ({
-					projection: projectBlend(blend, frame, geoClipAntimeridian),
+					projection: projectBlend(blend, frame, withWholeRims(frame, geoClipAntimeridian)),
 					notes: [],
 				}))
 			},

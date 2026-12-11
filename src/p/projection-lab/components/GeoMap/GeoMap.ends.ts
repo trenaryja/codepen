@@ -24,8 +24,12 @@ import {
 
 /** Radians each antimeridian slit opens either side, clear of CLIP_EPSILON */
 const SLIT = 1e-4
-/** Radians short of each pole a built ring turns: rings that meet at a pole, as interrupted lobes do, break the polygon clip */
-const POLE_GAP = 1e-5
+/**
+ * Radians short of each pole a built ring turns: rings that meet at a pole, as interrupted lobes do, break the polygon clip
+ * - a raw whose pole is a tip with a vertical tangent, as Van der Grinten III's circle has, loses height as √gap: at 1e-5 its outline ended 0.35% short, the stage fit refit the whole map and its end jumped 1.99 px (Van der Grinten III → AuthaGraph, Both); 1e-6 (CLIP_EPSILON) 0.63 px, 1e-7 0.20 px
+ * - 1e-6, not 1e-7: the same 179 verdicts, 3 disagreeing as at 1e-5, and the same 7-class sample's passes
+ */
+const POLE_GAP = 1e-6
 /** Radians a slit keeps open however far its end: the clip merges edges closer, and the slit opens to each side */
 const SLIT_FLOOR = CLIP_EPSILON
 /**
@@ -188,9 +192,16 @@ const domainOf = ({ rim, seams }: Cut, away: number) => {
 type Limited = NonNullable<ProjectionEntry['limited']>
 
 /**
- * How a limited end's edges ease toward `pole` with `away`: 1 / (1 + n), where its size runs as distance^-n there, read a decade apart where edges sit
+ * How much harder a limited end's edges ease toward their pole than the exponents balance: the cut's distance from it runs as away^ease, and the other end's weight times its size there as t^(1 - n·ease)
+ * - 1 / (1 + n), stiffness 1, balances the two exponents, but the far end's size outweighs the cut's shift by a constant: at t = 1e-6 Natural Earth → Littrow's pole line sat 0.54 px off its end's (shape 57.4), Conic equal-area → Littrow's fit rescaled 0.45 px, Bertin 1953 → Littrow (Both turning last) 1.02 px
+ * - 1.5 cleared all three; 2 left Armadillo → Littrow's shape at 23.3 from 11.1 as the cut moved in from the pole
+ */
+const EDGE_STIFFNESS = 1.5
+
+/**
+ * How a limited end's edges ease toward `pole` with `away`: 1 / (1 + EDGE_STIFFNESS·n), where its size runs as distance^-n there, read a decade apart where edges sit
  * - balances the other end's start speed, t^(1 - n·ease), against the cut, t^ease; a logarithmic blow-up reads n = 0
- * - one ease for every raw popped a start up to 12 px (½: Van der Grinten → Conic conformal; 0.6: Equirectangular → Littrow)
+ * - one ease for every raw popped a start up to 12 px (½: Van der Grinten → Conic conformal; 0.6: Equirectangular → Littrow), at stiffness 1
  */
 const edgeEase = (project: Limited['project'], pole: number) => {
 	const at = (distance: number) => project(0, pole - Math.sign(pole) * distance)
@@ -198,7 +209,7 @@ const edgeEase = (project: Limited['project'], pole: number) => {
 		const [[nearX, nearY], [farX, farY]] = [at(near), at(far)]
 		return Math.hypot(nearX - farX, nearY - farY)
 	}
-	return 1 / (1 + (Math.max(0, Math.log10(span(1e-3, 1e-2) / span(1e-2, 1e-1))) || 0))
+	return 1 / (1 + EDGE_STIFFNESS * (Math.max(0, Math.log10(span(1e-3, 1e-2) / span(1e-2, 1e-1))) || 0))
 }
 
 /**
