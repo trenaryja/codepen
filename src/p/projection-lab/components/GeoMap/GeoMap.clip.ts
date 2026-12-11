@@ -298,18 +298,27 @@ const thinned = (ring: Ring): Ring => {
 	return [...ring.filter((_, i) => keeping.has(i)), ...ring.slice(last)]
 }
 
+/**
+ * `sink` opening its polygon once and closing it once, however many of a clip's polygons open it
+ * - d3-geo-polygon's clip of a MultiPolygon opens its sink from each polygon whose ring it leaves uncut as the ring ends, and closes it when the polygon does: a second polygon opened it again before the first closed, and the sink's close ran with nothing open (Hammer retroazimuthal's seams on a circle clip: `null is not an object`, 'array of arrays')
+ * - one closing inside another's left that one's later rings open, their last edge a chord across Interrupted's lobes
+ */
+export const shared = (sink: GeoStream): GeoStream => {
+	let depth = 0
+	return {
+		...sink,
+		polygonStart: () => void (depth++ || sink.polygonStart()),
+		polygonEnd: () => void (--depth || sink.polygonEnd()),
+	}
+}
+
 /** Each ring its own polygon, a hole bridged into the ring round it: in one polygon, rings after the first read as holes. The sphere draws the rings unbridged, so no rim runs along a bridge */
 export const polygonClip = (region: readonly Ring[]): Clip => {
 	const rings = region.map((ring) => ring.filter((point, i) => !i || geoDistance(ring[i - 1] ?? point, point) >= STUB))
 	const clip = geoClipPolygon({ type: 'MultiPolygon', coordinates: bridged(rings.map(thinned)).map((ring) => [ring]) })
 	return (sink) => {
-		// Each polygon's clip opens and closes the sink on its own: one closing inside another's left that one's later rings open, their last edge a chord across Interrupted's lobes
-		let depth = 0
-		const clipped = clip({
-			...relay(sink, (longitude, latitude) => sink.point(longitude, latitude)),
-			polygonStart: () => void (depth++ || sink.polygonStart()),
-			polygonEnd: () => void (--depth || sink.polygonEnd()),
-		})
+		// Each polygon's clip opens and closes the sink on its own
+		const clipped = clip(shared(relay(sink, (longitude, latitude) => sink.point(longitude, latitude))))
 		return {
 			...clipped,
 			sphere: () => {
@@ -345,7 +354,9 @@ const bridged = (rings: readonly Ring[]) => {
 		const pairs = outer
 			.slice(0, -1)
 			.flatMap((point, i) => hole.slice(0, -1).map((other, j) => ({ i, j, distance: geoDistance(point, other) })))
-		const { i, j } = R.firstBy(pairs, (pair) => pair.distance) ?? { i: 0, j: 0 }
+		// A hole vertex on one of the ring's has no edge between them to open a bridge to the left of: leftOf of two equal points is NaN, and the polygon clip streamed it
+		const apart = pairs.filter((pair) => pair.distance >= STUB)
+		const { i, j } = R.firstBy(apart.length ? apart : pairs, (pair) => pair.distance) ?? { i: 0, j: 0 }
 		const [from = [0, 0], to = [0, 0]] = [outer[i], hole[j]]
 		const [home, back] = leftOf(from, to, BRIDGE)
 		const spliced = [

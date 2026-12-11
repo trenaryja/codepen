@@ -124,7 +124,7 @@ import {
 import * as R from 'https://esm.sh/remeda'
 import { z } from 'https://esm.sh/zod'
 import { DEGREES, type RotationAngles } from '../../utils/rotation.utils'
-import { relay } from './GeoMap.clip'
+import { relay, shared } from './GeoMap.clip'
 import { type Point, bandMiddles, clampBetween, jacobianAt, reachAlong } from './GeoMap.utils'
 
 const SPHERE = { type: 'Sphere' } as const
@@ -163,7 +163,9 @@ const seamed = (projection: GeoProjection, seams: MultiPolygon) => {
 	})
 	const clip = (sink: GeoStream) => {
 		const kept = circle(sink)
-		const polygon = turned(relay(kept, (longitude, latitude) => kept.point(halfTurned(longitude, Math.PI), latitude)))
+		const polygon = turned(
+			shared(relay(kept, (longitude, latitude) => kept.point(halfTurned(longitude, Math.PI), latitude))),
+		)
 		return relay(polygon, (longitude, latitude) => polygon.point(halfTurned(longitude, Math.PI), latitude))
 	}
 	return projection.preclip(Object.assign(clip, { polygon: () => seams, clipAngle: () => angle }))
