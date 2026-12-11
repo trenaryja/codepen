@@ -19,12 +19,12 @@ import { STRATEGY_KEYS } from '../components/GeoMap/GeoMap.interpolate'
 import { PROJECTION_CATALOG, PROJECTION_FAMILIES } from '../components/GeoMap/GeoMap.projections'
 import { VIA, VIEW } from '../stage'
 import { compact, writeBoard } from './bench.board'
-import { type BenchJob, type BenchResult, benchResultSchema, canonical } from './bench.measure'
+import type { BenchJob, BenchResult } from './bench.measure'
 import { type PairJob, failedPair, jobsOf, measurePair, pairJobSchema, pairResultSchema } from './bench.pair'
 import { profile } from './bench.profile'
 import { report, summarize } from './bench.report'
-import { type SavedSample, samplePairs, sampleReport, savedOf, savedSampleSchema } from './bench.sample'
-import { type Judged, readVerdicts, verdictsReport } from './bench.verdicts'
+import { type SavedSample, readSavedSample, samplePairs, sampleReport, savedOf } from './bench.sample'
+import { type Judged, mainVerdicts, readResults, readVerdicts, refuse, verdictsReport } from './bench.verdicts'
 import { watch } from './bench.watch'
 
 /** The process's time before any verb runs, module loading included */
@@ -95,11 +95,6 @@ const { positionals, values } = parseArgs({
 	},
 })
 
-const refuse = (message: string) => {
-	console.error(message)
-	process.exit(1)
-}
-
 const listed = <T extends string>(flag: string, given: string | undefined, known: readonly T[]) =>
 	given
 		?.split(',')
@@ -116,15 +111,6 @@ async function* lines(stream: ReadableStream<Uint8Array>) {
 		yield* parts.filter(Boolean)
 	}
 	if (buffer) yield buffer
-}
-
-/** One result at a time, as its pair's board cell takes it, so a full matrix's file never sits parsed in memory whole */
-function* readResults(file: string) {
-	const strategiesBetween = strategyLookup()
-	for (const line of readFileSync(file, 'utf8').split('\n')) {
-		const result = line ? canonical(benchResultSchema.parse(JSON.parse(line)), strategiesBetween) : undefined
-		if (result) yield result
-	}
 }
 
 const PAIR_FIELDS = ['from', 'to', 'steps', 'depth', 'view', 'via', 'stage'] as const
@@ -310,14 +296,8 @@ const run = async (all = jobsFromFlags(), defaultHosts?: string) => {
 	if (queue.length) refuse(`${queue.length} pairs unfinished; rerun to resume them`)
 }
 
-/** The verdicts file in the main checkout, which a worktree reads by this path since the file is gitignored */
-const mainVerdicts = () => {
-	const common = Bun.spawnSync(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: ROOT })
-	return join(common.stdout.toString().trim(), '..', 'src/p/projection-lab/verdicts.local.json')
-}
-
 const judging = async () => {
-	const file = values.verdicts ?? mainVerdicts()
+	const file = values.verdicts ?? mainVerdicts(ROOT)
 	if (!existsSync(file)) refuse(`--verdicts ${file} does not exist: pass the verdicts file the pen saved`)
 	const out =
 		values.out ?? refuse('--out <file> is required: results append there as JSON lines, and rerunning on it resumes')
@@ -443,9 +423,7 @@ const sampling = async () => {
 	const traitsOf = new Map(sample.map((x) => [`${x.from} → ${x.to}`, x.traits]))
 	if (values.against && !existsSync(values.against))
 		refuse(`--against ${values.against} does not exist: save a run with --out <file> first, then pass that path`)
-	const earlier: SavedSample | undefined = values.against
-		? savedSampleSchema.parse(JSON.parse(readFileSync(values.against, 'utf8')))
-		: undefined
+	const earlier: SavedSample | undefined = values.against ? readSavedSample(values.against) : undefined
 	const started = performance.now()
 	const proc = Bun.spawn(
 		[

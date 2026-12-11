@@ -7,6 +7,7 @@ import {
 } from '../components/GeoMap/GeoMap.projections'
 import type { BenchResult } from './bench.measure'
 import { pickOf, summarize } from './bench.report'
+import { parseFile } from './bench.verdicts'
 
 /** How a projection opens the sphere, limited or not, read from its entry and never from its name or family */
 const classOf = ({ cut, limited }: ProjectionEntry) =>
@@ -64,6 +65,13 @@ export const savedSampleSchema = z.object({
 	),
 })
 export type SavedSample = z.infer<typeof savedSampleSchema>
+
+/** An earlier sample run's file, refused with its path and cause when it is not one */
+export const readSavedSample = (file: string) =>
+	parseFile(file, savedSampleSchema, {
+		what: 'a saved sample',
+		repair: 'pass --against a file an earlier sample run wrote with --out',
+	})
 
 /** A run's results as a saved sample, a pair passing when its pick is clean */
 export const savedOf = (

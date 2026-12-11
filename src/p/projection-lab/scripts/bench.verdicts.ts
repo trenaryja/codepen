@@ -1,7 +1,9 @@
 import * as R from 'https://esm.sh/remeda'
+import { z } from 'https://esm.sh/zod'
 import { readFileSync } from 'node:fs'
-import { pairKey, verdictsSchema } from '../Board.status'
-import type { BenchResult } from './bench.measure'
+import { join } from 'node:path'
+import { pairKey, strategyLookup, verdictsSchema } from '../Board.status'
+import { type BenchResult, benchResultSchema, canonical } from './bench.measure'
 import { type Summary, WEIGHED, summarize } from './bench.report'
 import { SHAPE_MEASURES, type ShapeMeasure, excursionOf } from './bench.shape'
 
@@ -69,8 +71,72 @@ const SHAPE_DETECTORS = SHAPE_MEASURES.flatMap((measure) =>
 		})),
 )
 
+/** A refusal the caller can act on: the message to stderr, exit 1 */
+export function refuse(message: string): never {
+	console.error(message)
+	process.exit(1)
+}
+
+const causeOf = (error: unknown) => {
+	const issue = error instanceof z.ZodError ? error.issues[0] : undefined
+	return issue
+		? `${issue.path.join('.') || 'the value'}: ${issue.message}`
+		: error instanceof Error
+			? error.message
+			: String(error)
+}
+
+type FileKind = { what: string; repair: string }
+
+const readText = (file: string, kind: FileKind) => {
+	try {
+		return readFileSync(file, 'utf8')
+	} catch (error) {
+		refuse(`${file} is not ${kind.what}: ${causeOf(error)}. ${kind.repair}`)
+	}
+}
+
+const parseText = <T extends z.ZodType>(place: string, text: string, schema: T, kind: FileKind): z.infer<T> => {
+	try {
+		return schema.parse(JSON.parse(text))
+	} catch (error) {
+		refuse(`${place} is not ${kind.what}: ${causeOf(error)}. ${kind.repair}`)
+	}
+}
+
+/** Every file a verb reads parses through `parseFile` (one JSON value) or `parseLines` (one per non-empty line, a line at a time), each refusing with `file` or `file:line`, the field or syntax that failed, and the repair */
+export const parseFile = <T extends z.ZodType>(file: string, schema: T, kind: FileKind) =>
+	parseText(file, readText(file, kind), schema, kind)
+
+export function* parseLines<T extends z.ZodType>(file: string, schema: T, kind: FileKind): Generator<z.infer<T>> {
+	for (const [index, line] of readText(file, kind).split('\n').entries())
+		if (line) yield parseText(`${file}:${index + 1}`, line, schema, kind)
+}
+
+/** One result at a time, as its pair's board cell takes it, so a full matrix's file never sits parsed in memory whole */
+export function* readResults(file: string) {
+	const strategiesBetween = strategyLookup()
+	const kind = {
+		what: 'a results file',
+		repair: 'pass --out a file this verb wrote (JSON lines of results), or a path that does not exist yet to start one',
+	}
+	for (const parsed of parseLines(file, benchResultSchema, kind)) {
+		const result = canonical(parsed, strategiesBetween)
+		if (result) yield result
+	}
+}
+
+/** The verdicts file in the main checkout, which a worktree reads by this path since the file is gitignored */
+export const mainVerdicts = (root: string) => {
+	const common = Bun.spawnSync(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: root })
+	return join(common.stdout.toString().trim(), '..', 'src/p/projection-lab/verdicts.local.json')
+}
+
 export const readVerdicts = (file: string) => {
-	const { verdicts } = verdictsSchema.parse(JSON.parse(readFileSync(file, 'utf8')))
+	const { verdicts } = parseFile(file, verdictsSchema, {
+		what: 'a verdicts file',
+		repair: 'pass --verdicts the JSON file the pen saves, an object with a verdicts record',
+	})
 	return R.entries(verdicts).map(([key, verdict]) => {
 		const [from = '', to = ''] = key.split(' → ', 2)
 		return { key, from, to, ...verdict }
