@@ -30,6 +30,7 @@ import {
 } from './GeoMap.ends'
 import { CONTOUR_LATITUDES, FAR, capRadius, contourReaches, luneReach } from './GeoMap.folds'
 import { holdOf } from './GeoMap.hold'
+import { boxedIn, extentOf, finiteLimit, lerpBox, lerpSqueezed } from './GeoMap.plane'
 import type { ProjectionEntry } from './GeoMap.projections'
 
 export type ProjectionPair = { from: ProjectionEntry; to: ProjectionEntry; via: ProjectionEntry }
@@ -277,6 +278,60 @@ const lerped =
 			{ readUntil: () => true },
 		)
 
+/**
+ * Horizon's clip: the sphere slit at the antimeridian, cut down to a seamed end's domain as Both cuts it, its seams narrowing onto their line away from its end; inside each end's rim as it widens away from its end
+ * - on the antimeridian alone, Conic conformal → Interrupted Sinu-Mollweide drew across the lobes' gaps up to their end, a 101.6 px jump there, and Wagner VII → Littrow drew Littrow's far hemisphere up to its end, 26.2 px
+ * - on the seamed end's own clip, its lobes cut Conic conformal's map from t = 0+, a 136 px jump
+ */
+const horizonClip = (frame: Frame): Clip => {
+	const { from, to, t } = frame
+	const seamed = [from, to].find((end) => end.entry.cut.seams && end.domain)
+	const rims = (
+		[
+			[from, t],
+			[to, 1 - t],
+		] as const
+	).flatMap(([end, away]) => {
+		const radius = rimRadius(end.entry.cut, away)
+		return radius === undefined ? [] : [end.aim(geoClipCircle(radius))]
+	})
+	const slit = frameSlit(frame)
+	// The lune reaching FAR is the whole sphere inside the frame's slit
+	const region = seamed?.domain ? within(lune([FAR], slit).region, polygonClip(seamed.domain)) : []
+	const cut = region.length ? regionClip(region, slit) : geoClipAntimeridian
+	return (sink) => [...rims, cut].reduceRight((stream, clip) => clip(stream), sink)
+}
+
+/**
+ * PROTOTYPE: a limited end blended unclamped, both ends lerped in a plane squeezed to a disc its limit sets, and the frame cut to a box from the other end's extent to that end's limit; Raw when no end has a finite limit
+ */
+const horizonCut: Cut['prepare'] = (pair, frameAt) => {
+	const { from, to } = pair
+	const [fromLimit, toLimit] = [finiteLimit(from), finiteLimit(to)]
+	if (fromLimit === undefined && toLimit === undefined) return lerped()(pair, frameAt)
+	const limits = [fromLimit ?? toLimit ?? 0, toLimit ?? fromLimit ?? 0] as const
+	const [fromBox, toBox] = [extentOf(from), extentOf(to)]
+	return Object.assign(
+		(t: number, view: RotationAngles) => {
+			const frame = frameAt(from, to, t, view)
+			return interpolate(frame, t, () => {
+				const limit = limits[0] + frame.t * (limits[1] - limits[0])
+				const raw = lerpSqueezed(
+					frame.from.unclamped ?? frame.from.raw,
+					frame.to.unclamped ?? frame.to.raw,
+					frame.t,
+					limit,
+				)
+				return {
+					projection: boxedIn(projectBlend(raw, frame, horizonClip(frame)), raw, lerpBox(fromBox, toBox, frame.t)),
+					notes: [],
+				}
+			})
+		},
+		{ readUntil: () => true },
+	)
+}
+
 const viaLeg = (start: ProjectionEntry, end: ProjectionEntry, frameAt: FrameAt) => ({
 	note: `${start.name} → ${end.name}`,
 	draw: heldOn((s, view) => frameAt(start, end, s, view), bothCuts),
@@ -300,6 +355,12 @@ export const CUTS = {
 		blurb:
 			'PROTOTYPE: Raw lerp, with each end that shows less than the whole sphere (a rim, a limit, a front) holding every point past what it shows on its edge, along its parallel past a rim and its meridian past a limit, so its far side shrinks into its outline over the whole blend.',
 		prepare: lerped(edgeHeld),
+	},
+	horizon: {
+		label: 'Horizon',
+		blurb:
+			"PROTOTYPE: Raw lerp with an end that runs to infinity past its limit drawn unclamped, both ends lerped in a plane squeezed to a disc its limit sets, so a point bound for infinity moves outward steadily and leaves through the map's edge; the frame is cut to a box blended from the other end's extent to that end's limit. Raw when neither end has a limit.",
+		prepare: horizonCut,
 	},
 	contour: {
 		label: 'Contour',

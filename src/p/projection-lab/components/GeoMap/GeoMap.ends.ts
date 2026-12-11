@@ -304,10 +304,20 @@ const tuckedRaw = (
 	}
 }
 
-/** `entry` `away` from its own end, read in a frame turned to `aspect` rather than its own: its raw, that raw `tucked` onto its edge when it shows less than the whole sphere, its clip, its domain and what it keeps, re-aimed */
+/** A limited end's raw past its limit as well, unclamped, its y up as a raw's; undefined for a front, whose limit is Infinity, or an end with no limit */
+const unclampedRaw = ({ limited }: ProjectionEntry): GeoRawProjection | undefined => {
+	if (!limited || !Number.isFinite(limited.limit)) return
+	return (longitude, latitude) => {
+		const [x, y] = limited.project(longitude, latitude)
+		return [x, -y]
+	}
+}
+
+/** `entry` `away` from its own end, read in a frame turned to `aspect` rather than its own: its raw, that raw `tucked` onto its edge when it shows less than the whole sphere, or `unclamped` past its limit, its clip, its domain and what it keeps, re-aimed */
 export const aimed = (entry: ProjectionEntry, aspect: RotationAngles, away: number) => {
 	const offset = composeRotations(entry.aspect, invertRotation(aspect))
 	const own = ownClip(entry)
+	const unclamped = unclampedRaw(entry)
 	const band = entry.limited && away > 0 ? widened(entry.limited, away) : undefined
 	const raw = band?.raw ?? entry.raw
 	// Under CLIP_EPSILON, unturned: turned 1e-7 rad, Ginzburg IX's cut met the frame's slit at the poles inside it, and the clip drew a line across its pole gap (Transverse Mercator → Ginzburg IX, Both), its ink change summing 258
@@ -322,6 +332,7 @@ export const aimed = (entry: ProjectionEntry, aspect: RotationAngles, away: numb
 			entry,
 			raw,
 			tucked: tuckedRaw(entry, [0, 0], (longitude, latitude) => [longitude, latitude]),
+			unclamped,
 			clip: own,
 			domain,
 			keeps,
@@ -347,6 +358,9 @@ export const aimed = (entry: ProjectionEntry, aspect: RotationAngles, away: numb
 		tucked: tuckedRaw(entry, [centerLongitude / DEGREES, centerLatitude / DEGREES], (longitude, latitude) =>
 			viaDegrees(rotation, longitude, latitude),
 		),
+		unclamped:
+			unclamped &&
+			(((longitude, latitude) => unclamped(...viaDegrees(rotation, longitude, latitude))) satisfies GeoRawProjection),
 		keeps: keeps && ((longitude: number, latitude: number) => keeps(...viaDegrees(rotation, longitude, latitude))),
 		slit,
 		center: [centerLongitude, centerLatitude] satisfies Point,
