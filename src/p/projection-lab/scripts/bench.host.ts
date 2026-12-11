@@ -75,15 +75,23 @@ export const deploy = async (name: Remote) => {
 	await sh(remote.ssh(`cd ${remote.dir} && bun install --frozen-lockfile --production --ignore-scripts`))
 }
 
-/** Takes a directory lock on the host through a held ssh, whose remote shell removes it when stdin closes or the shell dies, and a waiter clears a lock whose owner's pid is gone; waits, printing whom for */
+/** Takes a directory lock on the host through a held ssh, whose remote shell removes it when stdin closes or the shell dies; waits, printing whom for. A waiter clears a lock whose owner pid is gone, is now another process (an owner is a `pool/lock.*.sh` bash), or never wrote its owner file within 10s */
 const LOCK_SCRIPT = `rm -f "$0"
 d=~/.cache/pool/codepen.bench.lock
 told=
+bare=0
 while ! mkdir "$d" 2>/dev/null; do
 	pid=$(sed -n 1p "$d/owner" 2>/dev/null)
 	owner=$(sed -n 2p "$d/owner" 2>/dev/null)
-	if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
-		[ "$(sed -n 1p "$d/owner" 2>/dev/null)" = "$pid" ] && rm -rf "$d"
+	if [ -z "$pid" ]; then
+		bare=$((bare + 1))
+		if [ "$bare" -gt 5 ]; then echo "clearing a lock with no owner"; rm -rf "$d"; bare=0; fi
+		sleep 2
+		continue
+	fi
+	bare=0
+	if ! kill -0 "$pid" 2>/dev/null || ! ps -p "$pid" -o command= 2>/dev/null | grep -q 'pool/lock[.]'; then
+		if [ "$(sed -n 1p "$d/owner" 2>/dev/null)" = "$pid" ]; then echo "clearing a lock whose owner pid $pid is gone or reused"; rm -rf "$d"; fi
 		continue
 	fi
 	if [ -n "$owner" ] && [ "$owner" != "$told" ]; then echo "waiting for $owner"; told=$owner; fi
