@@ -280,7 +280,35 @@ export const clippedTo = (edges: (blend: GeoRawProjection) => readonly (() => nu
 	},
 })
 
-/** Lerps the frame's raws, each end first as `held` holds it, point by point and cuts at the antimeridian between the ends */
+/**
+ * The clip a lerp draws a frame under: the antimeridian, or where an end cut along seams draws its own region, that region cut down to the seams' domains and the circle ends' rims as one polygon clip
+ * - an end's seams cut only while it outweighs the other end: its seam clip never closes, so past the half the blend drew the other end's own picture with the seam's hairline across it (Gingery → Mercator, Raw before: 13.84 px end jump at 1 - 1e-6)
+ * - lerped under the antimeridian alone, a seamed end's tear drew every graticule line across it: Times → Hammer retroazimuthal, Raw turning first, filled the end's two holes with stripes, a 66 px jump at 1e-6 from the end
+ */
+const lerpClip = (frame: Frame): Clip => {
+	const domains = R.uniqueWith(
+		(
+			[
+				[frame.from, 1 - frame.t],
+				[frame.to, frame.t],
+			] as const
+		).flatMap(([{ entry, domain }, weight]) => (weight > 0.5 && entry.cut.seams && domain ? [domain] : [])),
+		R.isDeepEqual,
+	)
+	if (!domains.length) return withWholeRims(frame, geoClipAntimeridian)
+	const slit = frameSlit(frame)
+	const region = [...domains.map(polygonClip), ...wholeRims(frame)].reduce(
+		(kept, clip) => within(kept, clip),
+		lune([], slit).region,
+	)
+	if (!region.length) return withWholeRims(frame, geoClipAntimeridian)
+	const rims = rimmedEnds(frame).flatMap(({ end, own }) =>
+		own !== undefined && own <= WIDEST_RIM ? [end.aim(geoClipCircle(own))] : [],
+	)
+	return (sink) => [...rims, regionClip(region, slit)].reduceRight((stream, clip) => clip(stream), sink)
+}
+
+/** Lerps the frame's raws, each end first as `held` holds it, point by point and cuts at the antimeridian between the ends, or on a seamed end's own seams */
 export const lerped =
 	(held = (end: Aimed) => end): Prepare =>
 	({ from, to }, frameAt) =>
@@ -289,7 +317,7 @@ export const lerped =
 				const placed = frameAt(from, to, t, view)
 				const frame = { ...placed, from: held(placed.from), to: held(placed.to) }
 				return interpolate(frame, t, (blend) => ({
-					projection: projectBlend(blend, frame, withWholeRims(frame, geoClipAntimeridian)),
+					projection: projectBlend(blend, frame, lerpClip(frame)),
 					notes: [],
 				}))
 			},
