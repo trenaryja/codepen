@@ -8,7 +8,7 @@ export type ProjectionDiagnosis = {
 	folds: Point[][]
 	/** Screen quads of grid cells lying on another, non-neighbor cell: lobes lap over each other there */
 	overlaps: Point[][]
-	/** Screen jumps inside unclipped grid edges: the raw tears there and fills draw a stripe across the gap */
+	/** Screen jumps inside unclipped grid edges, as the clip draws the arc: the raw tears there and fills draw a stripe across the gap. A point the clip places across a cut from the line it ends is no tear, the line is drawn whole */
 	tears: Point[][]
 	/** Stage px² the folded cells draw, as the local scale the projection draws them at says: how much of the map is mirror-imaged */
 	foldArea: number
@@ -113,7 +113,7 @@ export const diagnoseProjection = (projection: GeoProjection): ProjectionDiagnos
 	const tears: Point[][] = []
 	/** Grid edges, by name, whose arc jumps */
 	const torn = new Set<string>()
-	/** The jump between two fractions of an arc, narrowed by bisection; none when the gap closes or the jump sits on an end (a singular point such as a pole, not a tear) */
+	/** The jump between two fractions of an arc, narrowed by bisection of where the projection puts them; none when the gap closes or the jump sits on an end (a singular point such as a pole, not a tear) */
 	const jumpIn = (along: (fraction: number) => Point, from: number, to: number) => {
 		let [low, high] = [from, to]
 		let [lowPoint, highPoint] = [projection(along(low)), projection(along(high))]
@@ -125,9 +125,18 @@ export const diagnoseProjection = (projection: GeoProjection): ProjectionDiagnos
 			else [low, lowPoint] = [mid, midpoint]
 		}
 		if (!lowPoint || !highPoint || low === 0 || high === 1 || distance(lowPoint, highPoint) < JUMP_PX) return
-		return [lowPoint, highPoint]
+		return { points: [lowPoint, highPoint], low, high }
 	}
-	/** Whether the arc between two visible grid points draws as one piece without a jump; jumps are logged as tears */
+	/**
+	 * Where the clip draws the end of the arc `from` → `along(fraction)`: the last point of the arc streamed as a line
+	 * - not `projection(point)`, which can put a point within a hair of a cut on the other side of the map from the line that ends there; the map is drawn as lines and polygons, never as points
+	 */
+	const drawnAt = (from: Point, along: (fraction: number) => Point, fraction: number) => {
+		pieces = []
+		geoStream({ type: 'LineString', coordinates: [from, along(fraction)] }, stream)
+		return fraction ? (pieces.length === 1 ? pieces[0]?.at(-1) : undefined) : projection(from)
+	}
+	/** Whether the arc between two visible grid points draws as one piece without a jump; jumps the drawn arc shows are logged as tears */
 	const whole = (from: Point, to: Point, edge: string) => {
 		pieces = []
 		geoStream({ type: 'LineString', coordinates: [from, to] }, stream)
@@ -139,8 +148,13 @@ export const diagnoseProjection = (projection: GeoProjection): ProjectionDiagnos
 			if (!a || !b || distance(a, b) < SUSPECT_PX) return []
 			return R.filter([jumpIn(along, SAMPLES[k] ?? 0, fraction)], R.isTruthy)
 		})
-		tears.push(...jumps)
-		if (jumps.length) torn.add(edge)
+		// A jump the arc drawn through its points doesn't show is a point the clip placed across a cut from its line: the drawn arc is whole, and the cell isn't judged
+		const drawn = jumps.filter(({ low, high }) => {
+			const [lowPoint, highPoint] = [drawnAt(from, along, low), drawnAt(from, along, high)]
+			return lowPoint && highPoint && distance(lowPoint, highPoint) >= JUMP_PX
+		})
+		tears.push(...drawn.map(({ points }) => points))
+		if (drawn.length) torn.add(edge)
 		return !jumps.length
 	}
 	const grid = LONGITUDES.map((longitude) => LATITUDES.map((latitude): Point => [longitude, latitude]))
