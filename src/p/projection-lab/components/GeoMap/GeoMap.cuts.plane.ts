@@ -2,7 +2,6 @@ import {
 	type GeoProjection,
 	type GeoRawProjection,
 	geoClipAntimeridian,
-	geoClipCircle,
 	geoDistance,
 	geoProjection,
 } from 'https://esm.sh/d3-geo'
@@ -13,6 +12,7 @@ import {
 	type Aimed,
 	type Frame,
 	SLIT_DOMAIN,
+	circleClip,
 	clearOfSlit,
 	frameSlit,
 	regionClip,
@@ -78,7 +78,7 @@ export const contour = (reaches: readonly number[], slit: number) => {
 
 // Radians, unlike clipAngle
 export const cap = ([radius = FAR]: readonly number[]) => ({
-	clip: geoClipCircle(radius),
+	clip: circleClip(radius),
 	notes: [`cap ${(radius * DEGREES).toFixed(1)}°`],
 })
 
@@ -188,9 +188,7 @@ const inside = (region: readonly Ring[], domains: readonly (readonly Ring[])[]) 
 
 /** The circle clips at each end's own rim, where it is narrower than the widest the frame's slit leaves */
 const ownRims = (frame: Frame) =>
-	rimmedEnds(frame).flatMap(({ end, own }) =>
-		own !== undefined && own <= WIDEST_RIM ? [end.aim(geoClipCircle(own))] : [],
-	)
+	rimmedEnds(frame).flatMap(({ end, own }) => (own !== undefined && own <= WIDEST_RIM ? [end.circle(own)] : []))
 
 /** Contour's fold-free region cut down to one end's own clip, as one polygon clip; a cap when both ends are circles */
 export const ownCuts: Shape = {
@@ -201,8 +199,8 @@ export const ownCuts: Shape = {
 	draw: (frame, blend, edges) => {
 		const cutter = cutterOf(frame)
 		if (!cutter) {
-			const capped = cap(edges)
-			return { projection: projectBlend(blend, frame, capped.clip), notes: ['both ends circles', ...capped.notes] }
+			const capped = capCuts.draw(frame, blend, edges)
+			return { ...capped, notes: ['both ends circles', ...capped.notes] }
 		}
 		const slit = frameSlit(frame)
 		const contoured = contour(edges, slit)
@@ -257,9 +255,7 @@ const rimmedEnds = ({ from, to, t }: Frame) =>
  * - a blend drawn without it filled land the other way up from t = 0+, its end drawing Wiechel's 1.7e-5 rad rim (Wiechel → Icosahedral, Raw, Contour, Own after: shape 49189)
  */
 const wholeRims = (frame: Frame) =>
-	rimmedEnds(frame).flatMap(({ end, own }) =>
-		own !== undefined && own <= WIDEST_RIM ? [] : [end.aim(geoClipCircle(WIDEST_RIM))],
-	)
+	rimmedEnds(frame).flatMap(({ end, own }) => (own !== undefined && own <= WIDEST_RIM ? [] : [end.circle(WIDEST_RIM)]))
 
 /** `clip` with `wholeRims`' circles ahead of it */
 const withWholeRims =
@@ -458,6 +454,7 @@ const thinned = (ring: Ring): Ring => {
  * - an end's seams cut only while it outweighs the other end: its seam clip never closes, so past the half the blend drew the other end's own picture with the seam's hairline across it (Gingery → Mercator, Raw before: 13.84 px end jump at 1 - 1e-6)
  * - a limited end's domain cuts throughout: under the antimeridian alone, its band past the limit collapsed onto the limit's line, an end jump of 93.27 px (Gingery → Mercator) and 136.00 px (Mollweide → Mercator)
  * - lerped under the antimeridian alone, a seamed end's tear drew every graticule line across it: Times → Hammer retroazimuthal, Raw turning first, filled the end's two holes with stripes, a 66 px jump at 1e-6 from the end
+ * - each end's own rim clips throughout: without it a rimmed end's hidden far side drew from t = 0+ (Gnomonic → Satellite, an end jump of 566 px, ink 55417)
  */
 const lerpClip = (frame: Frame): Clip => {
 	const domains = R.uniqueWith(
@@ -471,14 +468,16 @@ const lerpClip = (frame: Frame): Clip => {
 		),
 		R.isDeepEqual,
 	)
-	if (!domains.length) return withWholeRims(frame, geoClipAntimeridian)
+	// Whole-rim caps, no cutter: the antimeridian cut is left off, as a cap at an antipode lying on it drew a spike in the outline (Orthographic → Azimuthal equal-area, 36 px)
+	const antimeridian: Clip = cutterOf(frame) || !wholeRims(frame).length ? geoClipAntimeridian : (sink) => sink
+	if (!domains.length) return afterRims(frame, withWholeRims(frame, antimeridian))
 	const slit = frameSlit(frame)
 	const region = [...domains.map(polygonClip), ...wholeRims(frame)]
 		.reduce((kept, clip) => within(kept, clip), lune([], slit).region)
 		.map(thinned)
-	if (!region.length) return withWholeRims(frame, geoClipAntimeridian)
+	if (!region.length) return afterRims(frame, withWholeRims(frame, antimeridian))
 	const rims = rimmedEnds(frame).flatMap(({ end, own }) =>
-		own !== undefined && own <= WIDEST_RIM ? [end.aim(geoClipCircle(own))] : [],
+		own !== undefined && own <= WIDEST_RIM ? [end.circle(own)] : [],
 	)
 	return (sink) => [...rims, regionClip(region, slit)].reduceRight((stream, clip) => clip(stream), sink)
 }

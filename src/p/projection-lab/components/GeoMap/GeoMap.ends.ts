@@ -324,6 +324,26 @@ const unclampedRaw = ({ limited }: ProjectionEntry): GeoRawProjection | undefine
 	}
 }
 
+/** A clip drawn in the frame `turn` aims at, re-aimed into this one */
+const rolled =
+	(turn: ReturnType<typeof geoRotation>) =>
+	(clip: Clip): Clip =>
+	(sink) => {
+		const clipped = clip(
+			relay(sink, (longitude, latitude) =>
+				sink.point(...viaDegrees((point) => turn.invert(point), longitude, latitude)),
+			),
+		)
+		return relay(clipped, (longitude, latitude) => clipped.point(...viaDegrees(turn, longitude, latitude)))
+	}
+
+/**
+ * The circle clip of `radius` radians round the center of a frame turned `turn` off it, drawn in a frame rolled about that center
+ * - a circle is the same either way, but no graticule line lies along a meridian of a rolled frame, and d3's circle clip wider than 90° takes a segment within 1e-6 rad of longitude for one on a meridian and cuts it on the far side of the circle: Airy → Wiechel (Raw) at t = 1e-6 and Azimuthal equal-area → Littrow (Own, 1e-7) drew the central meridian across the picture, the stage fit rescaled
+ */
+export const circleClip = (radius: number, turn: RotationAngles = [0, 0, 0]) =>
+	rolled(geoRotation(composeRotations([0, 0, 0.1 * DEGREES], turn)))(geoClipCircle(radius))
+
 /** `entry` `away` from its own end, read in a frame turned to `aspect` rather than its own: its raw, that raw `tucked` onto its edge when it shows less than the whole sphere, or `unclamped` past its limit, its clip, its domain and what it keeps, re-aimed */
 export const aimed = (entry: ProjectionEntry, aspect: RotationAngles, away: number) => {
 	const offset = composeRotations(entry.aspect, invertRotation(aspect))
@@ -350,18 +370,15 @@ export const aimed = (entry: ProjectionEntry, aspect: RotationAngles, away: numb
 			slit,
 			center: [0, 0] satisfies Point,
 			aim: (clip: Clip) => clip,
+			circle: (radius: number) => circleClip(radius),
 			offCuts: offCutOf(entry.cut, away),
 		}
 	const rotation = geoRotation(offset)
 	const unturn = (point: Point) => rotation.invert(point)
 	const [centerLongitude, centerLatitude] = unturn([0, 0])
 	/** A clip drawn in the end's own frame, re-aimed into this one */
-	const aim =
-		(clip: Clip): Clip =>
-		(sink) => {
-			const clipped = clip(relay(sink, (longitude, latitude) => sink.point(...viaDegrees(unturn, longitude, latitude))))
-			return relay(clipped, (longitude, latitude) => clipped.point(...viaDegrees(rotation, longitude, latitude)))
-		}
+	const aim = rolled(rotation)
+	const circle = (radius: number) => circleClip(radius, offset)
 	return {
 		entry,
 		domain: domain?.map((ring) => ring.map(unturn)),
@@ -377,6 +394,7 @@ export const aimed = (entry: ProjectionEntry, aspect: RotationAngles, away: numb
 		center: [centerLongitude, centerLatitude] satisfies Point,
 		clip: aim(own),
 		aim,
+		circle,
 		offCuts: offCutOf(entry.cut, away, unturn),
 	}
 }
