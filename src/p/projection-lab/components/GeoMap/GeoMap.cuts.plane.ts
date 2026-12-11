@@ -118,7 +118,7 @@ export const KEEPS_MARGIN = 2e-3
 /**
  * Where the frame's ends show a fold: inside each limited end's keeps, and with `rimMargin` each rim, that many radians wider; none when every point counts
  * - a fold outside a limited end's keeps is hidden by the cut at its domain (`domainsOf`), and a search reading it as visible cut the blend short of the end's own picture: Armadillo's south back, hidden by its limit, read as a fold at t = 1e-8, reach 0° (Armadillo → Airocean, Lune and Own after)
- * - a rim for Contour and Own, whose per-latitude reaches the rim's circle clip cuts: one reaching past Satellite's, which no fold marks, left a stray band, Ginzburg IX → Satellite's end 136.00 px; Both reads it exactly, a lune's reaches are meridians
+ * - a rim for Contour, Own and Both, whose per-latitude reaches the rim's circle clip cuts: one reaching past Satellite's, which no fold marks, left a stray band, Ginzburg IX → Satellite's end 136.00 px; Both at no margin drew Craig's tails, 136.00 px (Bromley → Craig); a lune's reaches are meridians, which no margin serves: 0 drew Craig's tails (Lune) and 1e-3 Satellite's band, so Lune reads none
  * - a rim wider than its own: at it Craig's raw turns back, and a fold read hidden there let the circle clip 1e-6 rad wider draw 136 px tails at t = 1 - 1e-6 (Bromley → Craig, Contour); 1e-3 rad wide still drew them, 2e-3 (KEEPS_MARGIN) did not
  */
 export const keepsOf = ({ from, to, t }: Frame, rimMargin?: number) => {
@@ -192,11 +192,13 @@ export const ownCuts: Shape = {
 		}
 		const slit = frameSlit(frame)
 		const contoured = contour(edges, slit)
-		// The cutter's clip is its own; an end that keeps only part of the sphere also draws inside its domain, or its hidden side, which `keepsOf` leaves out of the reaches, shows
-		const hidden = domainsOf([frame.from, frame.to].filter(({ keeps }) => keeps))
+		// A seamed cutter cuts by its domain, closing as it does toward the other end, unless an end is limited, where it keeps its clip too: by its domain alone, Airocean's end jumped 77.87 px (Armadillo → Airocean); a plain one by its clip, the antimeridian's: the seamed end's clip, at full width throughout, cut the other end's picture along the net at its end (Equirectangular → Dodecahedral, 25.78 px) and notched the net's own (Littrow → Dodecahedral, 17.98 px). An end that keeps only part of the sphere also draws inside its domain, or its hidden side, which `keepsOf` leaves out of the reaches, shows
+		const seamed = cutter.entry.cut.seams !== undefined
+		const limited = [frame.from, frame.to].some(({ keeps }) => keeps)
+		const domains = domainsOf([...(seamed ? [cutter] : []), ...[frame.from, frame.to].filter(({ keeps }) => keeps)])
 		const region =
-			cutsShort(edges, slit) || hidden.length
-				? inside(capped(frame, within(contoured.region, cutter.clip)), hidden)
+			cutsShort(edges, slit) || domains.length
+				? inside(capped(frame, seamed && !limited ? contoured.region : within(contoured.region, cutter.clip)), domains)
 				: []
 		return {
 			projection: projectBlend(
@@ -260,7 +262,7 @@ export const bothCuts: Shape = {
 	edges: (frame, blend) => {
 		const cutters = cuttersOf(frame)
 		if (!cutters.length) return ownCuts.edges(frame, blend)
-		return contourReaches(blend, keepsOf(frame, 0))
+		return contourReaches(blend, keepsOf(frame, KEEPS_MARGIN))
 	},
 	draw: (frame, blend, edges) => {
 		const cutters = cuttersOf(frame)
@@ -339,14 +341,21 @@ export const clippedTo = (
 	},
 })
 
-/** A circle clip at the nearest fold, inside each seamed or limited end's own clip and domain */
+/** A circle clip at the nearest fold, inside each seamed or limited end's own clip and domain, and the antimeridian's when an end has no rim: bare, it left a plain end's seam open (Wagner VI → Conic equidistant, Ginzburg IX → Satellite: 25.78 and 34.85 px at the plain end) */
 export const capCuts: Shape = {
 	edges: (frame, blend) => capRadius(blend, rimRadii(frame), keepsOf(frame)),
 	draw: (frame, blend, edges) => {
 		const { clip, notes } = cap(edges)
 		const slit = frameSlit(frame)
 		const [region, cuts] = endsCut(frame, within(lune([], slit).region, clip))
-		return { projection: projectBlend(blend, frame, cuts && region.length ? regionClip(region, slit) : clip), notes }
+		return {
+			projection: projectBlend(
+				blend,
+				frame,
+				region.length && (cuts || cutterOf(frame)) ? regionClip(region, slit) : clip,
+			),
+			notes,
+		}
 	},
 }
 
@@ -390,6 +399,7 @@ const thinned = (ring: Ring): Ring => {
 /**
  * The clip a lerp draws a frame under: the antimeridian, or where an end cut along seams draws its own region, that region cut down to the seams' domains and the circle ends' rims as one polygon clip
  * - an end's seams cut only while it outweighs the other end: its seam clip never closes, so past the half the blend drew the other end's own picture with the seam's hairline across it (Gingery → Mercator, Raw before: 13.84 px end jump at 1 - 1e-6)
+ * - a limited end's domain cuts throughout: under the antimeridian alone, its band past the limit collapsed onto the limit's line, an end jump of 93.27 px (Gingery → Mercator) and 136.00 px (Mollweide → Mercator)
  * - lerped under the antimeridian alone, a seamed end's tear drew every graticule line across it: Times → Hammer retroazimuthal, Raw turning first, filled the end's two holes with stripes, a 66 px jump at 1e-6 from the end
  */
 const lerpClip = (frame: Frame): Clip => {
@@ -399,7 +409,9 @@ const lerpClip = (frame: Frame): Clip => {
 				[frame.from, 1 - frame.t],
 				[frame.to, frame.t],
 			] as const
-		).flatMap(([{ entry, domain }, weight]) => (weight > 0.5 && entry.cut.seams && domain ? [domain] : [])),
+		).flatMap(([{ entry, domain, keeps }, weight]) =>
+			domain && ((weight > 0.5 && entry.cut.seams) || keeps) ? [domain] : [],
+		),
 		R.isDeepEqual,
 	)
 	if (!domains.length) return withWholeRims(frame, geoClipAntimeridian)

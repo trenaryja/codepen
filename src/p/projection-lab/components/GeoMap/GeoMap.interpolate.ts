@@ -62,13 +62,13 @@ export const CUTS = {
 	cap: {
 		label: 'Cap',
 		blurb:
-			'No cut of its own: a circle clip at the nearest fold in any direction, inside the clip of each seamed or limited end. Clean when both raws are seamless (azimuthal to azimuthal); anything with an antimeridian seam tears.',
+			"No cut of its own: a circle clip at the nearest fold in any direction, inside the clip of each seamed or limited end, and the antimeridian's when an end has no rim. Between two rimmed ends it is the circle alone, clean when both raws are seamless (azimuthal to azimuthal).",
 		prepare: shaped(capCuts),
 	},
 	own: {
 		label: 'Own cuts',
 		blurb:
-			"Contour, clipped on an end's own cut instead of the antimeridian and aimed in that end's frame: interrupted maps open along their real seams, polyhedral nets along their edges. The other end's cut isn't honored.",
+			"Contour, clipped on one end's own cut instead of the antimeridian and aimed in that end's frame: interrupted maps open along their real seams, polyhedral nets along their edges, closing as that end's weight does so the other end draws whole at its own end. The one end that carries seams is honored (the target's on a tie), and a limited end's domain; a second seamed end's cut isn't.",
 		prepare: shaped(ownCuts),
 	},
 	both: {
