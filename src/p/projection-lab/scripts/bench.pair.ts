@@ -4,6 +4,7 @@ import { STRATEGY_KEYS } from '../components/GeoMap/GeoMap.interpolate'
 import {
 	type BenchJob,
 	type BenchResult,
+	type EndFrames,
 	benchJobSchema,
 	benchResultSchema,
 	prepareJob,
@@ -38,10 +39,10 @@ const failed = (job: BenchJob, started: number, error: unknown): Unit => ({
 	search: () => [],
 })
 
-const survey = (job: BenchJob): Unit => {
+const survey = (job: BenchJob, ends: EndFrames): Unit => {
 	const started = performance.now()
 	try {
-		const prepared = prepareJob(job)
+		const prepared = prepareJob(job, ends)
 		return {
 			result: { ...job, ...surveyJob(prepared), ms: performance.now() - started },
 			search: () => searchPops(prepared),
@@ -82,10 +83,12 @@ const settle = (units: readonly Unit[]): void => {
 	settle(units)
 }
 
-/** Every job of a pair, its pops searched as `settle` needs them */
+/** Every job of a pair, drawing each end once per cut and turn, its pops searched as `settle` needs them */
 export const measurePair = (pair: PairJob) => {
 	const started = performance.now()
-	const units = jobsOf(pair).map(survey)
+	// Held by this run alone, so the ends are drawn once per cut and turn and gone with the pair
+	const ends: EndFrames = new Map()
+	const units = jobsOf(pair).map((job) => survey(job, ends))
 	settle(units)
 	return { ...pair, ms: performance.now() - started, results: units.map((x) => x.result) }
 }

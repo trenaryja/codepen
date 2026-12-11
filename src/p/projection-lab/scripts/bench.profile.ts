@@ -1,6 +1,6 @@
 import * as R from 'https://esm.sh/remeda'
 import { diagnoseProjection } from '../components/GeoMap/GeoMap.diagnose'
-import { prepareJob, searchPops, surveyJob } from './bench.measure'
+import { type EndFrames, prepareJob, searchPops, surveyJob } from './bench.measure'
 import { type PairJob, jobsOf } from './bench.pair'
 
 /** The check's stages in the order a job meets them */
@@ -30,8 +30,8 @@ const perStage = (of: (name: Stage) => number) => ({
 const row = (cells: readonly (string | number)[]) => `| ${cells.join(' | ')} |`
 
 /** One job's wall time per stage; the survey reports its own diagnoses, and the remainder after build, draw and diagnosis is what it leaves */
-const profileJob = (job: ReturnType<typeof jobsOf>[number]) => {
-	const [prepared, prepare] = timed(() => prepareJob(job))
+const profileJob = (job: ReturnType<typeof jobsOf>[number], ends: EndFrames) => {
+	const [prepared, prepare] = timed(() => prepareJob(job, ends))
 	let diagnosis = 0
 	const [survey, surveyed] = timed(() =>
 		surveyJob(prepared, false, (projection) => {
@@ -72,7 +72,9 @@ export const profile = (pairs: readonly PairJob[], startMs: number) => {
 	let skipped = 0
 	let jobs = 0
 	for (const pair of pairs) {
-		const each = jobsOf(pair).map(profileJob)
+		// As `measurePair` holds them: each end drawn once per cut and turn over the pair's jobs
+		const ends: EndFrames = new Map()
+		const each = jobsOf(pair).map((job) => profileJob(job, ends))
 		const sums = perStage((name) => R.sumBy(each, (x) => x.stages[name]))
 		skipped += each.filter((x) => x.skipped).length
 		jobs += each.length

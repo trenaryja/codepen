@@ -173,8 +173,14 @@ type Framed = {
 /** A frame with its strokes sampled */
 type Sampled = Framed & { samples: Samples }
 
-/** A job's strategy prepared on its pair, drawing any t as a frame on the job's stage */
-export const prepareJob = (job: BenchJob) => {
+/**
+ * The ends' frames a pair's jobs have drawn, held by whoever runs the pair
+ * - an end's frame is the same for every strategy with the same turn and cut, except that `edge` draws its own; a job reads the one a sibling of its cut and turn drew
+ */
+export type EndFrames = Map<string, Sampled>
+
+/** A job's strategy prepared on its pair, drawing any t as a frame on the job's stage; `ends` shared across a pair's jobs draws each end once per cut and turn */
+export const prepareJob = (job: BenchJob, ends: EndFrames = new Map()) => {
 	const draw = strategyOf(job.strategy).prepare(pairOf(job.from, job.to, job.via))
 	// The hold reads on first draw, each of Via's legs on its own; the same draws again cost only their builds
 	const timedDraws = () => {
@@ -203,11 +209,16 @@ export const prepareJob = (job: BenchJob) => {
 		const frame = drawAt(t)
 		return { ...frame, samples: sampleDrawing(frame.drawing, size) }
 	}
-	// The two ends are drawn by the end check, the grid and the pop search alike: once each, held for the job's life
-	const ends: Partial<Record<number, Sampled>> = {}
+	// The two ends are drawn by the end check, the grid and the pop search alike: once each per cut and turn, held in `ends`
+	const { cut, turn } = strategyOf(job.strategy)
 	const sampledAt = (t: number): Sampled => {
 		if (t !== 0 && t !== 1) return sampling(t)
-		return (ends[t] ??= sampling(t))
+		const key = `${cut} ${turn} ${t}`
+		const held = ends.get(key)
+		if (held) return held
+		const drawn = sampling(t)
+		ends.set(key, drawn)
+		return drawn
 	}
 	const frameAt = (t: number) => (t === 0 || t === 1 ? sampledAt(t) : drawAt(t))
 	return { job, size, prepareMs, frameAt, sampledAt }
