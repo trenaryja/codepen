@@ -3,15 +3,16 @@
  * - `bun --preload ./penx/preload.ts src/p/projection-lab/scripts/bench.ts run --out <file>` deploys to `--hosts` over ssh, shards the pairs and appends results; rerun to resume
  * - `… report <file>` prints the rankings as markdown
  * - `… board <files…>` writes the pen's board from results; `run --board` keeps it current as results land
+ * - every verb that runs the check (`run`, `verdicts`, `sample`, `watch`, `profile`) runs on `--hosts`, default the hosts the table marks as not `onlyWhenNamed` (rachel-mac), and justin-mac only when `--hosts` names it; `watch` and `profile` take one host, and watch's `--out` is copied back; each host runs one bench at a time (`withLock`): a second waits, printing whom for
  * - `… watch --from <name> --to <name> --strategy <key> --out <dir>` renders one blend to a looping WebP, a contact sheet PNG and a per-frame table of the metrics, for an agent to judge from the table and open the sheet only on a flagged frame
  * - `… profile --pair "<from>|<to>" [--pair …] [--strategies a,b]` prints, per pair and over all, each stage of the check's wall time and share of the total, and the process start, as markdown; every flag of `run` that picks jobs applies, and with `--strategies raw,contour,own,both --steps 16 --depth 10` six pairs take about 90 s on the Mac
- * - `… sample [--sample classes, default 7] [--per-class n, default 1] [--strategies a,b] [--hosts …] [--out <file>] [--against <file>] [--jobs n]` runs the strategies on the first few trait classes (clip kind, limited or not, aspects equal or not, read from each `ProjectionEntry`), the `n` lowest-hash pairs of each, locally at niced workers unless `--hosts` names more; prints per class how many pairs pass, each failing pair with what its best strategy fails on, the pair table, and with `--against` a diff against a run `--out` saved; `--report <out>` runs nothing and prints, from a saved `--out` and its `.results`, each failing pair's strategies with what each fails on, each failing pair by its nearest strategy (its failed detectors with value, limit and factor), the pairs grouped by those detectors, a detector x factor-bucket table, and the catalog-weighted pass estimate; `--out` saves the run and keeps its results beside it in `<file>.results`, which a rerun resumes
- * - `… verdicts --out <file> [--verdicts <file>] [--hosts …]` runs each pair and strategy the verdicts file judges (default the main checkout's `verdicts.local.json`) through the full check, resumable on `--out` like `run` and on the Mac alone unless `--hosts` names more, and prints how green and red fall against clean and not clean, each disagreement with its reason, and per detector the reds it catches and greens it wrongly fails
+ * - `… sample [--sample classes, default 7] [--per-class n, default 1] [--strategies a,b] [--hosts …] [--out <file>] [--against <file>] [--jobs n]` runs the strategies on the first few trait classes (clip kind, limited or not, aspects equal or not, read from each `ProjectionEntry`), the `n` lowest-hash pairs of each, on the default hosts' niced workers; prints per class how many pairs pass, each failing pair with what its best strategy fails on, the pair table, and with `--against` a diff against a run `--out` saved; `--report <out>` runs nothing and prints, from a saved `--out` and its `.results`, each failing pair's strategies with what each fails on, each failing pair by its nearest strategy (its failed detectors with value, limit and factor), the pairs grouped by those detectors, a detector x factor-bucket table, and the catalog-weighted pass estimate; `--out` saves the run and keeps its results beside it in `<file>.results`, which a rerun resumes
+ * - `… verdicts --out <file> [--verdicts <file>] [--hosts …]` runs each pair and strategy the verdicts file judges (default the main checkout's `verdicts.local.json`) through the full check, resumable on `--out` like `run`, and prints how green and red fall against clean and not clean, each disagreement with its reason, and per detector the reds it catches and greens it wrongly fails
  * - `… worker [--jobs n]` reads pair jobs as JSON lines on stdin and writes each pair's results as one line on stdout; `run` starts one per host
  */
 import * as R from 'https://esm.sh/remeda'
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { parseArgs } from 'node:util'
 import { strategyLookup } from '../Board.status'
@@ -19,6 +20,7 @@ import { STRATEGY_KEYS } from '../components/GeoMap/GeoMap.interpolate'
 import { PROJECTION_CATALOG, PROJECTION_FAMILIES } from '../components/GeoMap/GeoMap.projections'
 import { VIA, VIEW } from '../stage'
 import { compact, writeBoard } from './bench.board'
+import { PRELOAD, REMOTES, ROOT, deploy, hostsOf, lines, onHost, withLock } from './bench.host'
 import type { BenchJob, BenchResult } from './bench.measure'
 import { type PairJob, failedPair, jobsOf, measurePair, pairJobSchema, pairResultSchema } from './bench.pair'
 import { parseText, readResults, refuse } from './bench.parse'
@@ -33,40 +35,7 @@ const OUT_REPAIR =
 
 /** The process's time before any verb runs, module loading included */
 const STARTED_MS = performance.now()
-const ROOT = join(import.meta.dir, '../../../..')
-const PRELOAD = 'penx/preload.ts'
 const SCRIPT = relative(ROOT, import.meta.path)
-/** A tailnet reset drops a busy connection without a FIN; with no keepalive, ssh waited on it forever */
-const SSH = ['ssh', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4']
-/** Cleared for this effort only, and people use them meanwhile, so workers run niced; justin-mac, which Justin works on, only when `--hosts` names it */
-const REMOTES = {
-	'rachel-mac': {
-		jobs: 10,
-		dir: '.cache/projection-lab-bench',
-		target: 'rachel-mac:.cache/projection-lab-bench',
-		ssh: (command: string) => [...SSH, 'rachel-mac', command],
-		rsync: [],
-		onlyWhenNamed: false,
-	},
-	'justin-pc': {
-		jobs: 20,
-		dir: '/home/justin/.cache/projection-lab-bench',
-		target: 'justin-pc:/home/justin/.cache/projection-lab-bench',
-		// Its ssh shell is PowerShell
-		ssh: (command: string) => [...SSH, 'justin-pc', `wsl -d Ubuntu-26.04 -- bash -lc "${command}"`],
-		rsync: ['--rsync-path=wsl -d Ubuntu-26.04 -- rsync'],
-		onlyWhenNamed: false,
-	},
-	'justin-mac': {
-		jobs: 6,
-		dir: join(homedir(), '.cache/projection-lab-bench'),
-		target: join(homedir(), '.cache/projection-lab-bench'),
-		ssh: (command: string) => ['bash', '-lc', command],
-		rsync: [],
-		onlyWhenNamed: true,
-	},
-}
-type Remote = keyof typeof REMOTES
 
 const { positionals, values } = parseArgs({
 	allowPositionals: true,
@@ -100,6 +69,8 @@ const { positionals, values } = parseArgs({
 		/** `verdicts`' file */
 		verdicts: { type: 'string' },
 		board: { type: 'boolean' },
+		/** What `watch` and `profile` pass the host: run here, not on `--hosts` */
+		here: { type: 'boolean' },
 	},
 })
 
@@ -109,17 +80,6 @@ const listed = <T extends string>(flag: string, given: string | undefined, known
 		.map(
 			(name) => known.find((x) => x === name.trim()) ?? refuse(`--${flag}: no ${name}; one of ${known.join(', ')}`),
 		) ?? known
-
-async function* lines(stream: ReadableStream<Uint8Array>) {
-	const decoder = new TextDecoder()
-	let buffer = ''
-	for await (const chunk of stream) {
-		const parts = (buffer + decoder.decode(chunk, { stream: true })).split('\n')
-		buffer = parts.pop() ?? ''
-		yield* parts.filter(Boolean)
-	}
-	if (buffer) yield buffer
-}
 
 const PAIR_FIELDS = ['from', 'to', 'steps', 'depth', 'view', 'via', 'stage'] as const
 const pairJobKey = (pair: PairJob) => JSON.stringify(R.pick(pair, PAIR_FIELDS))
@@ -192,47 +152,13 @@ const jobsFromFlags = () => {
 	)
 }
 
-const sh = async (argv: string[]) => {
-	const proc = Bun.spawn(argv, { cwd: ROOT, stdout: 'ignore', stderr: 'inherit' })
-	if (await proc.exited) refuse(`${argv.join(' ')} exited ${proc.exitCode}`)
-}
-
-const deploy = async (name: Remote) => {
-	const remote = REMOTES[name]
-	await sh([
-		'rsync',
-		'-aR',
-		'--delete',
-		...remote.rsync,
-		'--exclude=*.local*',
-		'package.json',
-		'bun.lock',
-		'penx',
-		'src/pen-local.ts',
-		'src/p/projection-lab',
-		`${remote.target}/`,
-	])
-	await sh(remote.ssh(`cd ${remote.dir} && bun install --frozen-lockfile --production --ignore-scripts`))
-}
-
-const run = async (all = jobsFromFlags(), defaultHosts?: string, file?: string) => {
+const run = async (all = jobsFromFlags(), file?: string) => {
 	const out =
 		file ??
 		values.out ??
 		(process.stdin.isTTY ? prompt('Results file (JSON lines; an existing one resumes):') : null) ??
 		refuse('--out <file> is required: results append there as JSON lines, and rerunning on it resumes')
-	const named =
-		values.hosts ??
-		defaultHosts ??
-		R.keys(REMOTES)
-			.filter((name) => !REMOTES[name].onlyWhenNamed)
-			.join(',')
-	const hosts = named.split(',').map((spec) => {
-		const [name = '', jobs] = spec.split(':', 2)
-		const remote =
-			R.keys(REMOTES).find((x) => x === name) ?? refuse(`--hosts: no ${name}; one of ${R.keys(REMOTES).join(', ')}`)
-		return { name: remote, jobs: Number(jobs ?? REMOTES[remote].jobs) }
-	})
+	const hosts = hostsOf(values.hosts, values.jobs)
 	const done = new Set<string>()
 	/** By job, so a pair run again replaces its earlier results */
 	const summaries = new Map<string, ReturnType<typeof compact>>()
@@ -254,55 +180,58 @@ const run = async (all = jobsFromFlags(), defaultHosts?: string, file?: string) 
 	)
 	board(true)
 	if (!queue.length) return
-	await Promise.all(hosts.map((x) => deploy(x.name)))
 	const [total, started] = [queue.length, performance.now()]
 	let finished = 0
 	await Promise.all(
-		hosts.map(async ({ name, jobs }) => {
-			const remote = REMOTES[name]
-			const command = `cd ${remote.dir} && nice -n 10 bun --preload ./${PRELOAD} ${SCRIPT} worker --jobs ${jobs}`
-			const proc = Bun.spawn(remote.ssh(command), { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' })
-			const flying = new Map<string, PairJob>()
-			let open = true
-			const feed = () => {
-				const pair = queue.shift()
-				if (pair) {
-					flying.set(pairJobKey(pair), pair)
-					void proc.stdin.write(`${JSON.stringify(pair)}\n`)
-					void proc.stdin.flush()
+		hosts.map(({ name, jobs }) =>
+			withLock(name, 'run', async () => {
+				if (!queue.length) return
+				await deploy(name)
+				const remote = REMOTES[name]
+				const command = `cd ${remote.dir} && nice -n 10 bun --preload ./${PRELOAD} ${SCRIPT} worker --jobs ${jobs}`
+				const proc = Bun.spawn(remote.ssh(command), { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' })
+				const flying = new Map<string, PairJob>()
+				let open = true
+				const feed = () => {
+					const pair = queue.shift()
+					if (pair) {
+						flying.set(pairJobKey(pair), pair)
+						void proc.stdin.write(`${JSON.stringify(pair)}\n`)
+						void proc.stdin.flush()
+					}
+					if (open && !flying.size) void proc.stdin.end()
+					open &&= flying.size > 0
 				}
-				if (open && !flying.size) void proc.stdin.end()
-				open &&= flying.size > 0
-			}
-			R.times(jobs, feed)
-			for await (const line of lines(proc.stdout)) {
-				if (!line.startsWith('{')) {
-					console.error(`${name}: ${line}`)
-					continue
+				R.times(jobs, feed)
+				for await (const line of lines(proc.stdout)) {
+					if (!line.startsWith('{')) {
+						console.error(`${name}: ${line}`)
+						continue
+					}
+					const { results, ...pair } = parseText(`${name}'s result line`, line, pairResultSchema, {
+						what: 'a pair result',
+						repair: 'rerun on the same --out to resume; the pairs before this one are saved',
+					})
+					flying.delete(pairJobKey(pair))
+					const stamped = results.map((x) => ({ ...x, host: name }))
+					// One append per pair, so a run cut short leaves each pair whole or absent
+					appendFileSync(out, stamped.map((x) => `${JSON.stringify(x)}\n`).join(''))
+					for (const result of stamped) land(result)
+					board(false)
+					finished++
+					const minutes = (performance.now() - started) / 60_000
+					if (finished % 25 === 0 || finished === total)
+						console.error(
+							`${finished}/${total} pairs · ${(finished / minutes).toFixed(1)}/min · ${Math.round(((total - finished) * minutes) / finished)} min left`,
+						)
+					feed()
 				}
-				const { results, ...pair } = parseText(`${name}'s result line`, line, pairResultSchema, {
-					what: 'a pair result',
-					repair: 'rerun on the same --out to resume; the pairs before this one are saved',
-				})
-				flying.delete(pairJobKey(pair))
-				const stamped = results.map((x) => ({ ...x, host: name }))
-				// One append per pair, so a run cut short leaves each pair whole or absent
-				appendFileSync(out, stamped.map((x) => `${JSON.stringify(x)}\n`).join(''))
-				for (const result of stamped) land(result)
-				board(false)
-				finished++
-				const minutes = (performance.now() - started) / 60_000
-				if (finished % 25 === 0 || finished === total)
-					console.error(
-						`${finished}/${total} pairs · ${(finished / minutes).toFixed(1)}/min · ${Math.round(((total - finished) * minutes) / finished)} min left`,
-					)
-				feed()
-			}
-			await proc.exited
-			if (!flying.size) return
-			queue.unshift(...flying.values())
-			console.error(`${name} stopped with ${flying.size} pairs in flight; they go back on the queue`)
-		}),
+				await proc.exited
+				if (!flying.size) return
+				queue.unshift(...flying.values())
+				console.error(`${name} stopped with ${flying.size} pairs in flight; they go back on the queue`)
+			}),
+		),
 	)
 	board(true)
 	if (queue.length) refuse(`${queue.length} pairs unfinished; rerun to resume them`)
@@ -320,7 +249,7 @@ const judging = async () => {
 	if (stale) refuse(`--verdicts ${file}: verdict "${stale.key}" names a projection not in the catalog`)
 	const pairs = judged.map((verdict): PairJob => ({ ...pairJob(verdict), strategies: [verdict.strategy] }))
 	const started = performance.now()
-	await run(pairs, 'justin-mac')
+	await run(pairs)
 	const keyOf = (verdict: Judged) => jobKey({ ...pairJob(verdict), strategy: verdict.strategy })
 	const results = new Map(readResults(out, OUT_REPAIR).map((result) => [jobKey(result), result] as const))
 	console.log(
@@ -411,7 +340,8 @@ const watching = async () => {
 		via: listed('via', values.via, names)[0] ?? VIA,
 		stage,
 	}
-	console.log((await watch(job, out).catch((error: unknown) => refuse(String(error)))).text)
+	if (values.here) console.log((await watch(job, out).catch((error: unknown) => refuse(String(error)))).text)
+	else await onHost('watch', { hosts: values.hosts, jobs: values.jobs, out, script: SCRIPT })
 }
 
 /**
@@ -436,7 +366,7 @@ const causes = (out: string) => {
 	console.log(causesReport(saved, latest.values().toArray()))
 }
 
-/** Pairs run through `run`'s path, on this machine's niced workers unless `--hosts` names more; the results append to `<out>.results`, so a rerun on the same `--out` resumes, and to a fresh temp file when `--out` is not given */
+/** Pairs run through `run`'s path, on the default hosts; the results append to `<out>.results`, so a rerun on the same `--out` resumes, and to a fresh temp file when `--out` is not given */
 const sampling = async () => {
 	if (values.report) return void causes(values.report)
 	const { pairJob, options } = optionsFromFlags(SAMPLE_GRID)
@@ -458,7 +388,6 @@ const sampling = async () => {
 	const started = performance.now()
 	await run(
 		jobs.map((x) => x.job),
-		`justin-mac:${values.jobs ?? 2}`,
 		resultsFile,
 	)
 	const wanted = new Set(jobs.flatMap((x) => jobsOf(x.job).map(jobKey)))
@@ -482,7 +411,8 @@ else if (verb === 'sample') await sampling()
 else if (verb === 'verdicts') await judging()
 else if (verb === 'profile') {
 	if (!values.pair?.length) refuse('--pair "<from>|<to>" is required, once per pair')
-	console.log(profile(jobsFromFlags(), STARTED_MS))
+	if (values.here) console.log(profile(jobsFromFlags(), STARTED_MS))
+	else await onHost('profile', { hosts: values.hosts, jobs: values.jobs, script: SCRIPT })
 } else if (verb === 'report') report(files[0] ?? refuse('report <file>: the results file a run wrote'))
 else if (verb === 'board') {
 	if (!files.length) refuse('board <files…>: the results files runs wrote')
