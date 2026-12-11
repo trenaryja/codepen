@@ -5,14 +5,13 @@
  * - `… board <files…>` writes the pen's board from results; `run --board` keeps it current as results land
  * - every verb that runs the check (`run`, `verdicts`, `sample`, `watch`, `profile`) runs on `--hosts`, default the hosts the table marks as not `onlyWhenNamed` (rachel-mac), and justin-mac only when `--hosts` names it; `watch` and `profile` take one host, and watch's `--out` is copied back; each host runs one bench at a time (`withLock`): a second waits, printing whom for
  * - `… watch --from <name> --to <name> --strategy <key> --out <dir>` renders one blend to a looping WebP, a contact sheet PNG and a per-frame table of the metrics, for an agent to judge from the table and open the sheet only on a flagged frame
- * - `… profile --pair "<from>|<to>" [--pair …] [--strategies a,b]` prints, per pair and over all, each stage of the check's wall time and share of the total, and the process start, as markdown; every flag of `run` that picks jobs applies, and with `--strategies raw,contour,own,both --steps 16 --depth 10` six pairs take about 90 s on the Mac
- * - `… sample [--sample classes, default 7] [--per-class n, default 1] [--strategies a,b] [--hosts …] [--out <file>] [--against <file>] [--jobs n]` runs the strategies on the first few trait classes (clip kind, limited or not, aspects equal or not, read from each `ProjectionEntry`), the `n` lowest-hash pairs of each, on the default hosts' niced workers; prints per class how many pairs pass, each failing pair with what its best strategy fails on, the pair table, and with `--against` a diff against a run `--out` saved; `--report <out>` runs nothing and prints, from a saved `--out` and its `.results`, each failing pair's strategies with what each fails on, each failing pair by its nearest strategy (its failed detectors with value, limit and factor), the pairs grouped by those detectors, a detector x factor-bucket table, and the catalog-weighted pass estimate; `--out` saves the run and keeps its results beside it in `<file>.results`, which a rerun resumes
+ * - `… profile --pair "<from>|<to>" [--pair …] [--strategies a,b]` prints, per pair and over all, each stage of the check's wall time and share of the total, and the process start, as markdown, on one `--hosts` host (default rachel-mac), or in this process with `--here`; every flag of `run` that picks jobs applies, and with `--strategies raw,contour,own,both --steps 16 --depth 10` six pairs took about 90 s on the Mac
+ * - `… sample [--sample classes, default 7] [--per-class n, default 1] [--strategies a,b] [--hosts …] --out <file> [--against <file>] [--jobs n]` runs the strategies on the first few trait classes (clip kind, limited or not, aspects equal or not, read from each `ProjectionEntry`), the `n` lowest-hash pairs of each, on the default hosts' niced workers; prints per class how many pairs pass, each failing pair with what its best strategy fails on, the pair table, and with `--against` a diff against a run `--out` saved; `--report <out>` runs nothing and prints, from a saved `--out` and its `.results`, each failing pair's strategies with what each fails on, each failing pair by its nearest strategy (its failed detectors with value, limit and factor), the pairs grouped by those detectors, a detector x factor-bucket table, and the catalog-weighted pass estimate; `--out` saves the run and keeps its results beside it in `<file>.results`, which a rerun resumes
  * - `… verdicts --out <file> [--verdicts <file>] [--hosts …]` runs each pair and strategy the verdicts file judges (default the main checkout's `verdicts.local.json`) through the full check, resumable on `--out` like `run`, and prints how green and red fall against clean and not clean, each disagreement with its reason, and per detector the reds it catches and greens it wrongly fails
  * - `… worker [--jobs n]` reads pair jobs as JSON lines on stdin and writes each pair's results as one line on stdout; `run` starts one per host
  */
 import * as R from 'https://esm.sh/remeda'
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { parseArgs } from 'node:util'
 import { strategyLookup } from '../Board.status'
@@ -366,7 +365,7 @@ const causes = (out: string) => {
 	console.log(causesReport(saved, latest.values().toArray()))
 }
 
-/** Pairs run through `run`'s path, on the default hosts; the results append to `<out>.results`, so a rerun on the same `--out` resumes, and to a fresh temp file when `--out` is not given */
+/** Pairs run through `run`'s path, on the default hosts; the results append to `<out>.results`, so a rerun on the same `--out` resumes; `--out` is required (a TTY is asked for it) */
 const sampling = async () => {
 	if (values.report) return void causes(values.report)
 	const { pairJob, options } = optionsFromFlags(SAMPLE_GRID)
@@ -384,7 +383,13 @@ const sampling = async () => {
 	if (values.against && !existsSync(values.against))
 		refuse(`--against ${values.against} does not exist: save a run with --out <file> first, then pass that path`)
 	const earlier: SavedSample | undefined = values.against ? readSavedSample(values.against) : undefined
-	const resultsFile = values.out ? `${values.out}.results` : join(mkdtempSync(join(tmpdir(), 'sample-')), 'results')
+	const out =
+		values.out ??
+		(process.stdin.isTTY ? prompt('Sample file (a saved run; an existing one resumes):') : null) ??
+		refuse(
+			'--out <file> is required: the sample saves there and keeps its results in <file>.results, so a rerun on it resumes',
+		)
+	const resultsFile = `${out}.results`
 	const started = performance.now()
 	await run(
 		jobs.map((x) => x.job),
@@ -399,7 +404,7 @@ const sampling = async () => {
 		.map(([, result]) => result)
 		.toArray()
 	const now = savedOf(results, traitsOf, options)
-	if (values.out) writeFileSync(values.out, `${JSON.stringify(now, null, '\t')}\n`)
+	writeFileSync(out, `${JSON.stringify(now, null, '\t')}\n`)
 	console.log(sampleReport(now, performance.now() - started, earlier))
 }
 
