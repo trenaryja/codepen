@@ -5,7 +5,7 @@
  * - `… board <files…>` writes the pen's board from results; `run --board` keeps it current as results land
  * - `… watch --from <name> --to <name> --strategy <key> --out <dir>` renders one blend to a looping WebP, a contact sheet PNG and a per-frame table of the metrics, for an agent to judge from the table and open the sheet only on a flagged frame
  * - `… profile --pair "<from>|<to>" [--pair …] [--strategies a,b]` prints, per pair and over all, each stage of the check's wall time and share of the total, and the process start, as markdown; every flag of `run` that picks jobs applies, and with `--strategies raw,contour,own,both --steps 16 --depth 10` six pairs take about 90 s on the Mac
- * - `… sample [--sample classes, default 7] [--per-class n, default 1] [--strategies a,b] [--hosts …] [--out <file>] [--against <file>] [--jobs n]` runs the strategies on the first few trait classes (clip kind, limited or not, aspects equal or not, read from each `ProjectionEntry`), the `n` lowest-hash pairs of each, locally at niced workers unless `--hosts` names more; prints per class how many pairs pass, each failing pair with what its best strategy fails on, the pair table, and with `--against` a diff against a run `--out` saved; `--out` saves the run and keeps its results beside it in `<file>.results`, which a rerun resumes
+ * - `… sample [--sample classes, default 7] [--per-class n, default 1] [--strategies a,b] [--hosts …] [--out <file>] [--against <file>] [--jobs n]` runs the strategies on the first few trait classes (clip kind, limited or not, aspects equal or not, read from each `ProjectionEntry`), the `n` lowest-hash pairs of each, locally at niced workers unless `--hosts` names more; prints per class how many pairs pass, each failing pair with what its best strategy fails on, the pair table, and with `--against` a diff against a run `--out` saved; `--report <out>` runs nothing and prints, from a saved `--out` and its `.results`, each failing pair's strategies with what each fails on, the failing pairs grouped by the detectors no strategy escapes, and the catalog-weighted pass estimate; `--out` saves the run and keeps its results beside it in `<file>.results`, which a rerun resumes
  * - `… verdicts --out <file> [--verdicts <file>] [--hosts …]` runs each pair and strategy the verdicts file judges (default the main checkout's `verdicts.local.json`) through the full check, resumable on `--out` like `run` and on the Mac alone unless `--hosts` names more, and prints how green and red fall against clean and not clean, each disagreement with its reason, and per detector the reds it catches and greens it wrongly fails
  * - `… worker [--jobs n]` reads pair jobs as JSON lines on stdin and writes each pair's results as one line on stdout; `run` starts one per host
  */
@@ -24,7 +24,7 @@ import { type PairJob, failedPair, jobsOf, measurePair, pairJobSchema, pairResul
 import { readResults, refuse } from './bench.parse'
 import { profile } from './bench.profile'
 import { report, summarize } from './bench.report'
-import { type SavedSample, readSavedSample, samplePairs, sampleReport, savedOf } from './bench.sample'
+import { type SavedSample, causesReport, readSavedSample, samplePairs, sampleReport, savedOf } from './bench.sample'
 import { type Judged, mainVerdicts, readVerdicts, verdictsReport } from './bench.verdicts'
 import { watch } from './bench.watch'
 
@@ -95,6 +95,8 @@ const { positionals, values } = parseArgs({
 		jobs: { type: 'string' },
 		/** `sample`'s earlier run to diff against */
 		against: { type: 'string' },
+		/** `sample`'s saved run to report the causes of, without running */
+		report: { type: 'string' },
 		/** `verdicts`' file */
 		verdicts: { type: 'string' },
 		board: { type: 'boolean' },
@@ -420,8 +422,20 @@ const SAMPLE_GRID = { steps: 2, depth: 10 }
 /** Classes a sample covers when `--sample` is not given: the count that fits 2 minutes at `SAMPLE_GRID` (see its measurements) */
 const SAMPLE_CLASSES = 7
 
+/** The saved run `out` and its `.results` read, nothing run: what blocks every strategy of each failing pair (`causesReport`) */
+const causes = (out: string) => {
+	if (!existsSync(`${out}.results`))
+		refuse(
+			`--report ${out}: ${out}.results does not exist; pass the --out of a sample run, which keeps its results beside it`,
+		)
+	const saved = readSavedSample(out)
+	const latest = new Map(readResults(`${out}.results`, OUT_REPAIR).map((result) => [jobKey(result), result] as const))
+	console.log(causesReport(saved, latest.values().toArray()))
+}
+
 /** Pairs run through `run`'s path, on this machine's niced workers unless `--hosts` names more; the results append to `<out>.results`, so a rerun on the same `--out` resumes, and to a fresh temp file when `--out` is not given */
 const sampling = async () => {
+	if (values.report) return void causes(values.report)
 	const { pairJob, options } = optionsFromFlags(SAMPLE_GRID)
 	const [classes, perClass] = [Number(values.sample ?? SAMPLE_CLASSES), Number(values['per-class'] ?? 1)]
 	if (!Number.isSafeInteger(classes) || classes < 1)

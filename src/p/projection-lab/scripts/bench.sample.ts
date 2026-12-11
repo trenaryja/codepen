@@ -5,9 +5,10 @@ import {
 	type ProjectionEntry,
 	resolveProjectionEntry,
 } from '../components/GeoMap/GeoMap.projections'
-import type { BenchResult } from './bench.measure'
+import { type BenchResult, INK_SHAPE, POP_PX, endJumps } from './bench.measure'
 import { parseFile } from './bench.parse'
-import { pickOf, summarize } from './bench.report'
+import { WEIGHED, pickOf, summarize } from './bench.report'
+import { SHAPE_MEASURES, excursionOf } from './bench.shape'
 
 /** How a projection opens the sphere, limited or not, read from its entry and never from its name or family */
 const classOf = ({ cut, limited }: ProjectionEntry) =>
@@ -16,12 +17,8 @@ const classOf = ({ cut, limited }: ProjectionEntry) =>
 const sameAspect = (a: ProjectionEntry['aspect'], b: ProjectionEntry['aspect']) =>
 	a.every((x, i) => Math.abs(x - (b[i] ?? NaN)) < 1e-6)
 
-/**
- * The `perClass` pairs of each trait class, in catalog order, the same pairs on every run
- * - a class is the unordered two ends' classes (`classOf`) and whether their aspects are equal; every class the catalog has is covered, none it lacks invented
- * - a class's pairs are those with the lowest crc32 of their names, so a rerun draws them again and a new projection moves a pair only where it makes a lower hash in its class; `perClass` 1 draws the first of them, a class with fewer pairs gives what it has
- */
-export const samplePairs = (classes = Infinity, perClass = 1) => {
+/** Every unordered pair of the catalog by trait class: the class is the unordered two ends' classes (`classOf`) and whether their aspects are equal */
+const catalogClasses = () => {
 	const built = new Map<string, ProjectionEntry>()
 	const entries = PROJECTION_CATALOG.map((x) => resolveProjectionEntry(x.name, built))
 	const byClass = new Map<string, { from: string; to: string; traits: string; hash: number }[]>()
@@ -32,9 +29,18 @@ export const samplePairs = (classes = Infinity, perClass = 1) => {
 			pairs.push({ from: from.name, to: to.name, traits, hash: Bun.hash.crc32(`${from.name}|${to.name}`) })
 			byClass.set(traits, pairs)
 		}
+	return byClass
+}
+
+/**
+ * The `perClass` pairs of each trait class, in catalog order, the same pairs on every run
+ * - every class the catalog has is covered, none it lacks invented
+ * - a class's pairs are those with the lowest crc32 of their names, so a rerun draws them again and a new projection moves a pair only where it makes a lower hash in its class; `perClass` 1 draws the first of them, a class with fewer pairs gives what it has
+ */
+export const samplePairs = (classes = Infinity, perClass = 1) =>
 	// The first `classes` by the hash of the class, so a part of the sample is the same part every run
-	return R.pipe(
-		byClass.entries().toArray(),
+	R.pipe(
+		catalogClasses().entries().toArray(),
 		R.sortBy(([traits]) => Bun.hash.crc32(traits)),
 		R.take(classes),
 		R.sortBy(([traits]) => traits),
@@ -47,7 +53,6 @@ export const samplePairs = (classes = Infinity, perClass = 1) => {
 		),
 		R.map(({ hash: _, ...pair }) => pair),
 	)
-}
 
 const triedSchema = z.object({
 	clean: z.boolean(),
@@ -214,5 +219,154 @@ export const sampleReport = (now: SavedSample, wallMs: number, earlier?: SavedSa
 		...(changes.length + gone.length
 			? [...changes, ...gone]
 			: ["no change in any pair's pass, pick, strategy clean or pick frame time beyond 15%"]),
+	].join('\n')
+}
+
+/** One way a strategy's blend fails: the detector, what it read, and how far past its limit (1 is at it) */
+type Blocker = { detector: string; text: string; severity: number }
+
+/**
+ * What a strategy's run fails on, one blocker per detector reading
+ * - an end jump from its fit px and shape, a pop inside by its t, px and ink (a pop at an end that an end jump already reports is not repeated), a fold, overlap or tear by its worst frame's px² past the worse end, open fills by frames, a shape measure by its excursion and t
+ * - severity: each reading over its limit; a tear, whose limit is 0, over the fold's; an open fill or unsearched strategy 1; an error infinite
+ */
+const blockersOf = (unit: ReturnType<typeof summarize>): Blocker[] => {
+	const jumps = unit.ends.map((end, i) => ({ end, name: i ? 'to' : 'from', jumps: endJumps(end) }))
+	const jumpedAt = (where: string) => (where === 'start' ? jumps[0]?.jumps : where === 'end' ? jumps[1]?.jumps : false)
+	const areas = { fold: unit.foldArea, overlap: unit.overlapArea, tear: unit.tearArea }
+	const shapes = unit.shape.map((name) => {
+		const measure = SHAPE_MEASURES.find((x) => x.name === name)
+		const found = measure && excursionOf(unit.frames, measure)
+		return {
+			detector: name,
+			text: `${name} ${found ? `${found.excursion.toFixed(2)} at t ${found.t.toFixed(2)}` : ''}`.trim(),
+			severity: found && measure.limit ? found.excursion / measure.limit : 1,
+		}
+	})
+	return [
+		...(unit.error
+			? [{ detector: 'error', text: `error ${unit.error.slice(0, 60).split('\n', 1)[0]}`, severity: Infinity }]
+			: []),
+		...jumps
+			.filter((x) => x.jumps)
+			.map(({ end, name }) => ({
+				detector: `jump ${name}`,
+				text: `jump ${name} fit ${Math.round(end.fit ?? 0)}px shape ${Math.round(end.shape ?? 0)}`,
+				severity: Math.max((end.fit ?? 0) / POP_PX, (end.shape ?? 0) / INK_SHAPE),
+			})),
+		...unit.pops
+			.filter((pop) => !jumpedAt(pop.where))
+			.map((pop) => ({
+				detector: 'pop',
+				text: `pop t ${pop.t.toFixed(2)} ${Math.round(pop.px)}px ink ${(pop.ink ?? 0).toFixed(2)}`,
+				severity: Math.max(pop.px / POP_PX, (pop.ink ?? 0) / WEIGHED.popInk.limit),
+			})),
+		...unit.weighed.map((kind) => ({
+			detector: kind,
+			text: `${kind} ${Math.round(areas[kind])}px²`,
+			severity: areas[kind] / (WEIGHED[kind].limit || WEIGHED.fold.limit),
+		})),
+		...(unit.openFrames ? [{ detector: 'open fill', text: `open fill ${unit.openFrames} frames`, severity: 1 }] : []),
+		...shapes,
+		...(unit.searched ? [] : [{ detector: 'unsearched', text: 'unsearched', severity: 1 }]),
+	]
+}
+
+/** The fewest detectors that each strategy fails at least one of; among equals the set failed most often, then by name, so the pick is the same every run */
+const blockingSet = (failed: readonly (readonly string[])[]) => {
+	const detectors = R.unique(failed.flat()).toSorted()
+	const subsets = (size: number, from = 0): string[][] =>
+		size === 0
+			? [[]]
+			: detectors.slice(from).flatMap((x, i) => subsets(size - 1, from + i + 1).map((rest) => [x, ...rest]))
+	for (let size = 1; size <= detectors.length; size++) {
+		const covering = subsets(size).filter((set) => failed.every((one) => set.some((x) => one.includes(x))))
+		if (covering.length)
+			return (
+				R.firstBy(covering, [(set) => R.sumBy(failed, (one) => set.filter((x) => one.includes(x)).length), 'desc']) ??
+				[]
+			)
+	}
+	return []
+}
+
+/**
+ * Failing pairs of a saved sample by what blocks every strategy, from the results beside it, with no run
+ * - per failing pair, a line per strategy tried: what it fails on, or clean
+ * - a pair's blocking set is the smallest set of detectors each strategy fails at least one of; pairs sharing a set are grouped, with their trait classes and the three nearest to passing: the strategy with the fewest failures, then the least past their limits (`Blocker.severity` summed), named with it
+ * - the estimate is each trait class's pass share in the sample times the catalog's pairs of that class, summed; a class the sample has no pair of is not counted, and said
+ */
+export const causesReport = (now: SavedSample, results: readonly BenchResult[]) => {
+	const failing = R.keys(now.pairs)
+		.filter((key) => !now.pairs[key]?.clean)
+		.toSorted()
+	const byPair = R.groupBy(
+		results.map(summarize).map((unit) => ({ key: `${unit.from} → ${unit.to}`, unit })),
+		(x) => x.key,
+	)
+	const analysed = failing.map((key) => {
+		const strategies = (byPair[key] ?? []).map(({ unit }) => ({ strategy: unit.strategy, blockers: blockersOf(unit) }))
+		const nearest = R.firstBy(
+			strategies,
+			[(x) => x.blockers.length, 'asc'],
+			[(x) => R.sumBy(x.blockers, (b) => b.severity), 'asc'],
+		)
+		const blocking = blockingSet(strategies.map((x) => x.blockers.map((b) => b.detector)))
+		return { key, traits: now.pairs[key]?.traits ?? '', strategies, nearest, blocking }
+	})
+	const groups = R.entries(R.groupBy(analysed, (x) => x.blocking.join(' + ') || 'none recorded')).toSorted(
+		([, a], [, b]) => b.length - a.length,
+	)
+	const catalog = R.mapValues(Object.fromEntries(catalogClasses()), (pairs) => pairs.length)
+	const sampled = new Map(R.entries(R.groupBy(R.keys(now.pairs), (key) => now.pairs[key]?.traits ?? '')))
+	const share = [...sampled].map(([traits, keys]) => {
+		const passing = keys.filter((key) => now.pairs[key]?.clean).length
+		return { traits, passing, sampled: keys.length, catalog: catalog[traits] ?? 0 }
+	})
+	const estimate = R.sumBy(share, (x) => (x.passing / x.sampled) * x.catalog)
+	const unsampled = R.entries(catalog).filter(([traits]) => !sampled.has(traits))
+	const total = R.sumBy(R.values(catalog), R.identity())
+	return [
+		`${failing.length} of ${R.keys(now.pairs).length} pairs fail; steps ${now.steps}, depth ${now.depth}`,
+		'',
+		'## Every strategy tried, per failing pair',
+		...analysed.flatMap((x) => [
+			`${x.key} (${x.traits})`,
+			...x.strategies.map((s) => `  ${s.strategy}: ${s.blockers.map((b) => b.text).join('; ') || 'clean'}`),
+		]),
+		'',
+		'## Failing pairs by the detectors no strategy escapes',
+		'blocking set: the fewest detectors each strategy of the pair fails at least one of',
+		...groups.flatMap(([set, members]) => [
+			'',
+			`### ${set}: ${members.length} pairs`,
+			`classes: ${R.entries(R.countBy(members, (x) => x.traits))
+				.map(([traits, n]) => `${traits} ×${n}`)
+				.join('; ')}`,
+			'nearest to passing:',
+			...R.sortBy(
+				members,
+				(x) => x.nearest?.blockers.length ?? Infinity,
+				(x) => R.sumBy(x.nearest?.blockers ?? [], (b) => b.severity),
+			)
+				.slice(0, 3)
+				.map(
+					(x) =>
+						`- ${x.key} by ${x.nearest?.strategy ?? 'no strategy'}: ${x.nearest?.blockers.map((b) => b.text).join('; ') || 'nothing recorded'}`,
+				),
+		]),
+		'',
+		'## Catalog-weighted pass estimate',
+		`estimate, not a measurement: about ${estimate.toFixed(0)} of the catalog's ${total - R.sumBy(unsampled, ([, n]) => n)} pairs in sampled classes pass (${((100 * estimate) / (total - R.sumBy(unsampled, ([, n]) => n))).toFixed(0)}%), from each class's sampled pass share times its catalog pairs`,
+		unsampled.length
+			? `${unsampled.length} classes with ${R.sumBy(unsampled, ([, n]) => n)} catalog pairs have no sampled pair and are not counted`
+			: '',
+		row(['class', 'sampled pass', 'catalog pairs', 'estimated pass']),
+		row(['---', '---', '---', '---']),
+		...share
+			.toSorted((a, b) => a.traits.localeCompare(b.traits))
+			.map((x) =>
+				row([x.traits, `${x.passing}/${x.sampled}`, x.catalog, ((x.passing / x.sampled) * x.catalog).toFixed(1)]),
+			),
 	].join('\n')
 }
