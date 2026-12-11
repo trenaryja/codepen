@@ -5,7 +5,7 @@
  * - `… board <files…>` writes the pen's board from results; `run --board` keeps it current as results land
  * - `… watch --from <name> --to <name> --strategy <key> --out <dir>` renders one blend to a looping WebP, a contact sheet PNG and a per-frame table of the metrics, for an agent to judge from the table and open the sheet only on a flagged frame
  * - `… profile --pair "<from>|<to>" [--pair …] [--strategies a,b]` prints, per pair and over all, each stage of the check's wall time and share of the total, and the process start, as markdown; every flag of `run` that picks jobs applies, and with `--strategies raw,contour,own,both --steps 16 --depth 10` six pairs take about 90 s on the Mac
- * - `… sample [--sample classes, default 4] [--out <file>] [--against <file>] [--jobs n]` runs every strategy on the first few trait classes, one pair each (clip kind, limited or not, aspects equal or not, read from each `ProjectionEntry`) locally at niced workers, prints a pass/fail table, and with `--against` a diff against a run `--out` saved earlier
+ * - `… sample [--sample classes, default 7] [--out <file>] [--against <file>] [--jobs n]` runs every strategy on the first few trait classes, one pair each (clip kind, limited or not, aspects equal or not, read from each `ProjectionEntry`) locally at niced workers, prints a pass/fail table, and with `--against` a diff against a run `--out` saved earlier
  * - `… verdicts --out <file> [--verdicts <file>] [--hosts …]` runs each pair and strategy the verdicts file judges (default the main checkout's `verdicts.local.json`) through the full check, resumable on `--out` like `run` and on the Mac alone unless `--hosts` names more, and prints how green and red fall against clean and not clean, each disagreement with its reason, and per detector the reds it catches and greens it wrongly fails
  * - `… worker [--jobs n]` reads pair jobs as JSON lines on stdin and writes each pair's results as one line on stdout; `run` starts one per host
  */
@@ -424,14 +424,14 @@ const watching = async () => {
 
 /**
  * The grid a sample checks at: two intervals, so one interior frame shows a fold, overlap or tear between the ends
- * - measured on the Mac at 2 jobs, nice 10, all 33 classes: 423 s at 1 step and depth 14, 514 s at 2 steps and depth 6, 461 s at 3 steps and depth 4; the ends and the prepare of each strategy are most of it, so no grid brings all 33 under 2 minutes
- * - what fits is `SAMPLE_CLASSES` classes at this grid: 4 took 94-110 s over three runs, 5 took 125 s, 7 took 186-190 s (the first by the hash of their traits, so cost per class varies); `--sample 99` covers all 33, at about 8.5 minutes, and the remaining 29 classes cost that much more
- * - the picks of 1 of 33 classes are clean at 2 steps and 1 at 3; at 1 step, 31 of 33 were
+ * - the pop search stops once a gap is settled (`searchPops`), so `depth` only caps it: 8, 10 and 14 differ from steps 64 and depth 14 on the same 14 of 208 strategy verdicts of 12 classes
+ * - those 14 are the grid's limit: 6 are folds, overlaps or tears one interior frame doesn't show, 5 are jumps among many in an interval, of which only the wider half is followed, and 3 are strategies the pick left unsearched on one side; at 4 steps there are 8; so a sample passes more than the full grid does (12 of 12 pairs, 3 of 12 at 64): it flags a regression, it does not clear a pair
+ * - measured on the Mac at 2 jobs, nice 10: all 33 classes took 294 s, all 33 picks clean (1 of 33 before the search told a jump from motion); what fits about 2 minutes is `SAMPLE_CLASSES` classes: 6 took 112 and 141 s, 7 took 132 and 129 s, 8 took 145 and 148 s (the first by the hash of their traits); `--sample 99` covers all 33
  */
-const SAMPLE_GRID = { steps: 2, depth: 6 }
+const SAMPLE_GRID = { steps: 2, depth: 10 }
 
 /** Classes a sample covers when `--sample` is not given: the count that fits 2 minutes at `SAMPLE_GRID` (see its measurements) */
-const SAMPLE_CLASSES = 4
+const SAMPLE_CLASSES = 7
 
 /** Workers on this machine, niced since Justin works on it, fed every job at once; the results come back in the order the pairs finish */
 const sampling = async () => {

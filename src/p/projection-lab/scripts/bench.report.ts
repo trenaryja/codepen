@@ -19,10 +19,11 @@ export const summarize = (result: BenchResult) => {
 	const interior = frames.slice(1, -1)
 	const excess = (kind: 'folds' | 'overlaps' | 'tears') =>
 		Math.max(0, ...interior.map((frame) => frame[kind] - Math.max(first?.[kind] ?? 0, last?.[kind] ?? 0)))
-	const near = (t: number, at: number) => Math.abs(t - at) < 1e-3
-	const placeOf = (t: number): PopPlace =>
-		near(t, 0) ? 'start' : near(t, 1) ? 'end' : near(t, 0.5) ? 'middle' : 'inside'
-	const placed = (result.pops ?? []).map((pop) => ({ ...pop, where: placeOf(pop.t) }))
+	// A pop sits where its settled interval reaches, since the search stops while the interval is still wide
+	const near = (t: number, at: number, width: number) => Math.abs(t - at) < 1e-3 + width / 2
+	const placeOf = (t: number, width = 0): PopPlace =>
+		near(t, 0, width) ? 'start' : near(t, 1, width) ? 'end' : near(t, 0.5, width) ? 'middle' : 'inside'
+	const placed = (result.pops ?? []).map((pop) => ({ ...pop, where: placeOf(pop.t, pop.width) }))
 	const seen = placed.filter((pop) => (pop.ink ?? Infinity) >= INK_POP)
 	const missed = ends
 		.map((end, i) => ({ ...end, t: i, where: placeOf(i) }))

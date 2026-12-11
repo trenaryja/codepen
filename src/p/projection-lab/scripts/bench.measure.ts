@@ -8,10 +8,10 @@ import { STRATEGY_KEYS, strategyOf } from '../components/GeoMap/GeoMap.interpola
 import { HEIGHT, LAYERS, WIDTH, drawOnStage, pairOf } from '../stage'
 import { DEGREES } from '../utils/rotation.utils'
 import { changedRegion, inkChange, inkOf } from './bench.ink'
-import { type Samples, hausdorff, nearest, sampleDrawing } from './bench.strokes'
+import { FAR_PX, type Samples, hausdorff, nearest, sampleDrawing } from './bench.strokes'
 
 /**
- * A jump between frames still this wide once bisection has shrunk their gap in t to nothing is a pop
+ * A jump between frames this wide that bisection does not shrink with their gap in t is a pop (`searchPops`)
  * - not ½ px: even resampled as finely as stage draws, jumps of 0.5-0.7 px stay on the graticule and the rim
  * - measured: six pop-heavy jobs (turn Orthographic → Hammer among them) at 0.05 px resampling
  */
@@ -85,6 +85,8 @@ const popSchema = z.object({
 	y: z.number(),
 	/** The largest change in ink any pixel sees across it; absent from runs before ink was measured */
 	ink: z.number().optional(),
+	/** Width in t of the interval the search settled the pop on; absent from runs before the search stopped early */
+	width: z.number().optional(),
 })
 /**
  * One end against the frames END_DEPTHS in from it
@@ -327,8 +329,38 @@ export const surveyJob = (
 	return { frames, pops: null, ends, prepareMs }
 }
 
-/** Every pop: each grid interval bisected toward its wider half, `depth` times or until it closes under POP_PX */
+/**
+ * Consecutive halvings through which a gap must keep `PLATEAU` of the one before to be a jump
+ * - motion's gap halves with its interval, but only once the interval is narrow enough for strokes to move linearly: before that it can stand for several halvings (15.0, 15.1, 15.2, 14.9 px, then 12.0, 8.9, 4.9)
+ * - measured on the 395 grid intervals of 12 trait classes' strategies at 2 steps, each bisected 20 times, a jump being a gap still POP_PX or more at the 20th (157 of them): at depth 10 this rule called 16 of the 238 motion intervals jumps and missed 33 jumps; a gap kept at 0.75 over two halvings called 189 and missed 31, and a run of 5 called 26 and missed 32
+ */
+const PLATEAU_RUN = 6
+const PLATEAU = 0.9
+/** At the depth cap, share of its px a gap must have kept over its last two halvings to be a jump: motion keeps a quarter, a jump all */
+const CAP_KEEPS = 0.75
+/**
+ * Px a gap is projected to keep as its interval shrinks to nothing, under which it is settled as motion before it closes under POP_PX
+ * - the projection `2·gap − previous gap` is a jump's px where the motion halves with each halving, and 0 for motion alone; not read where the previous gap is the `FAR_PX` ceiling, which hides how far it was
+ */
+const MOTION_FLOOR = POP_PX / 2
+
+/**
+ * Width in t a pop's ink is read at: motion changes ink by about 0.0002 per 1e-6 of t, so only a width this narrow leaves a seam under INK_POP
+ * - measured: Ginzburg IX → HEALPix (Own), a 12 px pop at its start, read 0.05 at 1.5e-6 (a seam) and 0.28 at the 4e-3 the search settled on, which called a pair judged green a pop
+ */
+const INK_WIDTH = 2e-6
+
+/**
+ * Every pop: each grid interval bisected toward its wider half until its gap is settled, a gap moving with its interval shrinking with it where a jump's does not
+ * - a pop when the gap is POP_PX or more and stood through `PLATEAU_RUN` halvings at `PLATEAU` of the one before; it records the width in t of the interval it settled on
+ * - motion when the gap closes under POP_PX, or its projected floor (`MOTION_FLOOR`) does
+ * - `depth` halvings cap the search, and under 2 refuses since the cap rule compares two halvings: a gap then at `CAP_KEEPS` of its px two halvings before is a pop, a gap still shrinking is motion
+ */
 export const searchPops = ({ job, size, sampledAt }: Prepared) => {
+	if (job.depth < 2)
+		throw new Error(
+			`searchPops: depth ${job.depth} is under 2, where no gap can be told a jump from motion; pass --depth 2 or more`,
+		)
 	const pops: z.infer<typeof popSchema>[] = []
 	let previous: Sampled | undefined
 	for (const step of R.range(0, job.steps + 1)) {
@@ -337,14 +369,33 @@ export const searchPops = ({ job, size, sampledAt }: Prepared) => {
 		previous = frame
 		if (!low) continue
 		let gap = hausdorff(low.samples, high.samples)
-		for (let level = 0; level < job.depth && gap.px >= POP_PX; level++) {
+		const gaps = [gap.px]
+		let standing = 0
+		let settled: 'pop' | 'motion' | undefined
+		for (let level = 1; level <= job.depth && !settled; level++) {
 			const mid = sampledAt((low.t + high.t) / 2)
 			const left = hausdorff(low.samples, mid.samples)
 			// Only a right half wider than the left is followed, so its distance need only be exact past the left's
 			const right = hausdorff(mid.samples, high.samples, left.px)
 			;[low, high, gap] = left.px >= right.px ? [low, mid, left] : [mid, high, right]
+			const before = gaps.at(-1) ?? 0
+			gaps.push(gap.px)
+			standing = gap.px >= PLATEAU * before ? standing + 1 : 0
+			if (gap.px < POP_PX) settled = 'motion'
+			else if (standing >= PLATEAU_RUN) settled = 'pop'
+			else if (before < FAR_PX && 2 * gap.px - before < MOTION_FLOOR) settled = 'motion'
+			else if (level === job.depth) settled = gap.px >= CAP_KEEPS * (gaps[level - 2] ?? 0) ? 'pop' : 'motion'
 		}
-		if (gap.px >= POP_PX) pops.push({ t: (low.t + high.t) / 2, ...gap, ink: inkAcross(low, high, size).moved.ink })
+		if (settled !== 'pop') continue
+		const [t, width] = [(low.t + high.t) / 2, high.t - low.t]
+		// Settled as a pop, narrowed past the settling only to read its ink, which a wide interval's motion would swell
+		while (high.t - low.t > INK_WIDTH) {
+			const mid = sampledAt((low.t + high.t) / 2)
+			const left = hausdorff(low.samples, mid.samples)
+			const right = hausdorff(mid.samples, high.samples, left.px)
+			;[low, high] = left.px >= right.px ? [low, mid] : [mid, high]
+		}
+		pops.push({ t, ...gap, width, ink: inkAcross(low, high, size).moved.ink })
 	}
 	return pops
 }

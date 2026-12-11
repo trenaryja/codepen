@@ -40,7 +40,13 @@ export const samplePairs = (classes = Infinity) => {
 	)
 }
 
-const triedSchema = z.object({ clean: z.boolean(), cost: z.number().nullable(), ms: z.number().nullable() })
+const triedSchema = z.object({
+	clean: z.boolean(),
+	/** Whether its pops were searched; a strategy another had already failed the pick over is left unsearched and reads unclean */
+	searched: z.boolean().default(true),
+	cost: z.number().nullable(),
+	ms: z.number().nullable(),
+})
 /** A sample run kept for the next to diff against: per pair, its traits, its pick and each strategy's record */
 export const savedSampleSchema = z.object({
 	at: z.string(),
@@ -82,6 +88,7 @@ export const savedOf = (
 						x.strategy,
 						{
 							clean: x.clean,
+							searched: x.searched,
 							cost: Number.isFinite(x.cost) ? x.cost : null,
 							ms: x.error ? null : (R.median(x.frameMs) ?? null),
 						},

@@ -7,7 +7,7 @@ const SAMPLE_PX = 1
 const CELL_PX = 8
 const FAR_RINGS = 16
 /** Distances read as at most this; past it, any two frames already differ beyond doubt */
-const FAR_PX = (FAR_RINGS + 1) * CELL_PX
+export const FAR_PX = (FAR_RINGS + 1) * CELL_PX
 /** Prime, so stepping by it visits every sample in an order that finds far ones early */
 const STRIDE = 7919
 
