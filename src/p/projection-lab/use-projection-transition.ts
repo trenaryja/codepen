@@ -24,7 +24,7 @@ export const useProjectionTransition = (
 	target: string,
 	options: { strategy: InterpolationStrategyKey; duration: number; view: RotationAngles; ease?: (t: number) => number },
 ) => {
-	const { strategy, duration, view, ease = R.identity() } = options
+	const { strategy, duration, view, ease } = options
 	const [transition, setTransition] = useState(() => transitionOf(target, target, strategy))
 	const [progress, setProgress] = useState(1)
 	const landed = progress === 1
@@ -42,5 +42,5 @@ export const useProjectionTransition = (
 			return next < 1
 		})
 	}, [transition, landed, target, strategy, duration])
-	return { transition, progress, ...transition.blend(ease(progress), view) }
+	return { transition, progress, ...transition.blend(ease?.(progress) ?? progress, view) }
 }

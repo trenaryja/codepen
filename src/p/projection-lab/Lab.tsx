@@ -326,9 +326,12 @@ export const LabBody = ({ autoplay = false }: { autoplay?: boolean }) => {
 	)
 }
 
-export const Lab = () => (
-	<main className={cn('mx-auto flex flex-col gap-4 p-4', useShownStrategies().length > 1 ? 'max-w-7xl' : 'max-w-5xl')}>
-		<Header />
-		<LabBody />
-	</main>
-)
+export const Lab = () => {
+	const shownStrategies = useShownStrategies()
+	return (
+		<main className={cn('mx-auto flex flex-col gap-4 p-4', shownStrategies.length > 1 ? 'max-w-7xl' : 'max-w-5xl')}>
+			<Header />
+			<LabBody />
+		</main>
+	)
+}

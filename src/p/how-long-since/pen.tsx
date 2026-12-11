@@ -35,14 +35,14 @@ function formatValue(value: number) {
 function Root() {
 	const [targetDate, setTargetDate] = useState(() => Temporal.Now.plainDateTimeISO().toString().slice(0, 16))
 	const [now, setNow] = useState(() => new Date())
-	const target = new Date(targetDate)
-	const isFuture = target.getTime() > now.getTime()
-	const { units, primaryUnit } = getElapsed(target, now)
-
 	useEffect(() => {
 		const id = setInterval(() => setNow(new Date()), 100)
 		return () => clearInterval(id)
 	}, [])
+
+	const target = new Date(targetDate)
+	const isFuture = target.getTime() > now.getTime()
+	const { units, primaryUnit } = getElapsed(target, now)
 
 	const directionLabel = isFuture ? 'until' : 'since'
 

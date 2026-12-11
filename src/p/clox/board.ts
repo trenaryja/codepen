@@ -207,6 +207,8 @@ export const usePersistence = ({
 
 	const payload = JSON.stringify(toStored(entries, { ...preferences, view }))
 	const initialPayload = JSON.stringify(toStored(initialEntries, origin.stored ?? DEFAULTS))
+	const encoded = entries.map(encodeEntry).join(';')
+	const initialEncoded = initialEntries.map(encodeEntry).join(';')
 	const hasWrittenRef = useRef(false)
 	useEffect(() => {
 		// once this session has written, it keeps writing, so putting a setting back re-syncs the saved board
@@ -215,8 +217,6 @@ export const usePersistence = ({
 		localStorage.setItem(STORAGE_KEY, payload)
 	}, [payload, initialPayload])
 
-	const encoded = entries.map(encodeEntry).join(';')
-	const initialEncoded = initialEntries.map(encodeEntry).join(';')
 	useEffect(() => {
 		// once the URL carries a board it keeps carrying one, right down to the empty board that clears it
 		if (encoded !== initialEncoded || cities) void setCities(encoded || null)

@@ -19,19 +19,6 @@ function App() {
 	const [trackingSize, setTrackingSize] = useState<TrackingSize>('widest')
 	const [textBoxTrim, setTextBoxTrim] = useState<TextBoxTrim>('both')
 
-	const specimen = {
-		family,
-		width,
-		height,
-		fontWeight: FONT_WEIGHTS[fontWeightSize],
-		lineHeightRatio: LEADING_RATIOS[leadingSize],
-		trackingEm: TRACKING_EMS[trackingSize],
-		textBoxTrim,
-	}
-
-	const activeId = pinned ?? hovered
-	const activeTerm = activeId ? findTerm(activeId) : null
-
 	useEffect(() => {
 		const panel = panelRef.current
 		if (!panel) return
@@ -70,14 +57,27 @@ function App() {
 		return () => window.removeEventListener('keydown', onKey)
 	}, [])
 
-	// Reset the specimen controls whenever a new glossary term becomes active
-	const [prevActiveId, setPrevActiveId] = useState(activeId)
+	// Reset the specimen controls whenever a new glossary term becomes active (nothing is active on first render, so null)
+	const [prevActiveId, setPrevActiveId] = useState<string | null>(null)
+
+	const activeId = pinned ?? hovered
+	const activeTerm = activeId ? findTerm(activeId) : null
 
 	if (prevActiveId !== activeId) {
 		setPrevActiveId(activeId)
 		setLeadingSize('md')
 		setTrackingSize('widest')
 		setTextBoxTrim('both')
+	}
+
+	const specimen = {
+		family,
+		width,
+		height,
+		fontWeight: FONT_WEIGHTS[fontWeightSize],
+		lineHeightRatio: LEADING_RATIOS[leadingSize],
+		trackingEm: TRACKING_EMS[trackingSize],
+		textBoxTrim,
 	}
 
 	return (

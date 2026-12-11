@@ -205,12 +205,13 @@ export const QRCode = ({ value, ecc = 'L', variant = 'classic', params: override
 			finder: (row < 8 && (col < 8 || col >= size - 8)) || (row >= size - 8 && col < 8),
 		}))
 	const params = { ...QR_CODE_PARAMS, ...R.pickBy(overrides, R.isDefined) }
+	const Draw = DRAW[variant]
 	const side = size * CELL + (variant === 'isometric' ? CELL * params.depth : 0)
 
 	return (
 		<svg width={side} height={side} viewBox={`0 0 ${side} ${side}`} {...props}>
 			<rect width={side} height={side} fill={PAPER} />
-			{DRAW[variant]({ dark, size, isDark, params, filterId })}
+			<Draw dark={dark} size={size} isDark={isDark} params={params} filterId={filterId} />
 		</svg>
 	)
 }

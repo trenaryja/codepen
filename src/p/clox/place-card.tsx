@@ -196,10 +196,10 @@ export const PlaceCard = ({
 }) => {
 	const { instant, reference, rename, remove } = useSettings()
 	const { city, id, label } = place
+	const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id })
 	const gap = zoneOffset(city.timeZone, instant) - zoneOffset(reference.timeZone, instant)
 	const delta = dayDelta(city.timeZone, reference.timeZone, instant)
 	const expandable = !isUtc(city)
-	const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id })
 	return (
 		<div
 			ref={setNodeRef}
