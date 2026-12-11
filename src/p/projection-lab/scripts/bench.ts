@@ -5,13 +5,13 @@
  * - `… board <files…>` writes the pen's board from results; `run --board` keeps it current as results land
  * - `… watch --from <name> --to <name> --strategy <key> --out <dir>` renders one blend to a looping WebP, a contact sheet PNG and a per-frame table of the metrics, for an agent to judge from the table and open the sheet only on a flagged frame
  * - `… profile --pair "<from>|<to>" [--pair …] [--strategies a,b]` prints, per pair and over all, each stage of the check's wall time and share of the total, and the process start, as markdown; every flag of `run` that picks jobs applies, and with `--strategies raw,contour,own,both --steps 16 --depth 10` six pairs take about 90 s on the Mac
- * - `… sample [--sample classes, default 7] [--out <file>] [--against <file>] [--jobs n]` runs every strategy on the first few trait classes, one pair each (clip kind, limited or not, aspects equal or not, read from each `ProjectionEntry`) locally at niced workers, prints a pass/fail table, and with `--against` a diff against a run `--out` saved earlier
+ * - `… sample [--sample classes, default 7] [--per-class n, default 1] [--strategies a,b] [--hosts …] [--out <file>] [--against <file>] [--jobs n]` runs the strategies on the first few trait classes (clip kind, limited or not, aspects equal or not, read from each `ProjectionEntry`), the `n` lowest-hash pairs of each, locally at niced workers unless `--hosts` names more; prints per class how many pairs pass, each failing pair with what its best strategy fails on, the pair table, and with `--against` a diff against a run `--out` saved; `--out` saves the run and keeps its results beside it in `<file>.results`, which a rerun resumes
  * - `… verdicts --out <file> [--verdicts <file>] [--hosts …]` runs each pair and strategy the verdicts file judges (default the main checkout's `verdicts.local.json`) through the full check, resumable on `--out` like `run` and on the Mac alone unless `--hosts` names more, and prints how green and red fall against clean and not clean, each disagreement with its reason, and per detector the reds it catches and greens it wrongly fails
  * - `… worker [--jobs n]` reads pair jobs as JSON lines on stdin and writes each pair's results as one line on stdout; `run` starts one per host
  */
 import * as R from 'https://esm.sh/remeda'
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { parseArgs } from 'node:util'
 import { strategyLookup } from '../Board.status'
@@ -80,6 +80,8 @@ const { positionals, values } = parseArgs({
 		pair: { type: 'string', multiple: true },
 		'per-family': { type: 'string' },
 		sample: { type: 'string' },
+		/** `sample`'s pairs per trait class */
+		'per-class': { type: 'string' },
 		/** `watch`'s pair and strategy */
 		from: { type: 'string' },
 		to: { type: 'string' },
@@ -211,8 +213,9 @@ const deploy = async (name: Remote) => {
 	await sh(remote.ssh(`cd ${remote.dir} && bun install --frozen-lockfile --production --ignore-scripts`))
 }
 
-const run = async (all = jobsFromFlags(), defaultHosts?: string) => {
+const run = async (all = jobsFromFlags(), defaultHosts?: string, file?: string) => {
 	const out =
+		file ??
 		values.out ??
 		(process.stdin.isTTY ? prompt('Results file (JSON lines; an existing one resumes):') : null) ??
 		refuse('--out <file> is required: results append there as JSON lines, and rerunning on it resumes')
@@ -417,43 +420,38 @@ const SAMPLE_GRID = { steps: 2, depth: 10 }
 /** Classes a sample covers when `--sample` is not given: the count that fits 2 minutes at `SAMPLE_GRID` (see its measurements) */
 const SAMPLE_CLASSES = 7
 
-/** Workers on this machine, niced since Justin works on it, fed every job at once; the results come back in the order the pairs finish */
+/** Pairs run through `run`'s path, on this machine's niced workers unless `--hosts` names more; the results append to `<out>.results`, so a rerun on the same `--out` resumes, and to a fresh temp file when `--out` is not given */
 const sampling = async () => {
 	const { pairJob, options } = optionsFromFlags(SAMPLE_GRID)
-	const classes = Number(values.sample ?? SAMPLE_CLASSES)
+	const [classes, perClass] = [Number(values.sample ?? SAMPLE_CLASSES), Number(values['per-class'] ?? 1)]
 	if (!Number.isSafeInteger(classes) || classes < 1)
 		refuse(`--sample is a count of classes, a positive integer (got ${values.sample})`)
-	const sample = samplePairs(classes)
-	const traitsOf = new Map(sample.map((x) => [`${x.from} → ${x.to}`, x.traits]))
+	if (!Number.isSafeInteger(perClass) || perClass < 1)
+		refuse(`--per-class is a count of pairs per class, a positive integer (got ${values['per-class']})`)
+	// A pair no chosen strategy applies to has nothing to run
+	const jobs = samplePairs(classes, perClass)
+		.map((pair) => ({ pair, job: pairJob(pair) }))
+		.filter(({ job }) => job.strategies.length)
+	if (!jobs.length) refuse('--strategies: none of them applies to any pair of the sample')
+	const traitsOf = new Map(jobs.map(({ pair }) => [`${pair.from} → ${pair.to}`, pair.traits]))
 	if (values.against && !existsSync(values.against))
 		refuse(`--against ${values.against} does not exist: save a run with --out <file> first, then pass that path`)
 	const earlier: SavedSample | undefined = values.against ? readSavedSample(values.against) : undefined
+	const resultsFile = values.out ? `${values.out}.results` : join(mkdtempSync(join(tmpdir(), 'sample-')), 'results')
 	const started = performance.now()
-	const proc = Bun.spawn(
-		[
-			'nice',
-			'-n',
-			'10',
-			process.execPath,
-			'--preload',
-			join(ROOT, PRELOAD),
-			import.meta.path,
-			'worker',
-			'--jobs',
-			values.jobs ?? '2',
-		],
-		{ stdin: 'pipe', stdout: 'pipe', stderr: 'inherit', cwd: ROOT },
+	await run(
+		jobs.map((x) => x.job),
+		`justin-mac:${values.jobs ?? 2}`,
+		resultsFile,
 	)
-	for (const pair of sample) void proc.stdin.write(`${JSON.stringify(pairJob(pair))}\n`)
-	void proc.stdin.end()
-	const results: BenchResult[] = []
-	let pairs = 0
-	for await (const line of lines(proc.stdout)) {
-		if (!line.startsWith('{')) continue
-		results.push(...pairResultSchema.parse(JSON.parse(line)).results)
-		console.error(`${++pairs}/${sample.length} pairs · ${((performance.now() - started) / 1000).toFixed(0)} s`)
-	}
-	if (await proc.exited) refuse(`the worker exited ${proc.exitCode} after ${pairs} of ${sample.length} pairs`)
+	const wanted = new Set(jobs.flatMap((x) => jobsOf(x.job).map(jobKey)))
+	// The latest result per job, the file holding every sample that resumed on it
+	const latest = new Map(readResults(resultsFile, OUT_REPAIR).map((result) => [jobKey(result), result] as const))
+	const results = latest
+		.entries()
+		.filter(([key]) => wanted.has(key))
+		.map(([, result]) => result)
+		.toArray()
 	const now = savedOf(results, traitsOf, options)
 	if (values.out) writeFileSync(values.out, `${JSON.stringify(now, null, '\t')}\n`)
 	console.log(sampleReport(now, performance.now() - started, earlier))

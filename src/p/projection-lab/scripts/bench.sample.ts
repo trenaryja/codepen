@@ -17,26 +17,34 @@ const sameAspect = (a: ProjectionEntry['aspect'], b: ProjectionEntry['aspect']) 
 	a.every((x, i) => Math.abs(x - (b[i] ?? NaN)) < 1e-6)
 
 /**
- * One pair per trait class, in catalog order, the same pairs on every run
+ * The `perClass` pairs of each trait class, in catalog order, the same pairs on every run
  * - a class is the unordered two ends' classes (`classOf`) and whether their aspects are equal; every class the catalog has is covered, none it lacks invented
- * - the pair of a class is the one with the lowest crc32 of its name, so a rerun draws it again and a new projection moves a pair only where it makes a lower hash in its class
+ * - a class's pairs are those with the lowest crc32 of their names, so a rerun draws them again and a new projection moves a pair only where it makes a lower hash in its class; `perClass` 1 draws the first of them, a class with fewer pairs gives what it has
  */
-export const samplePairs = (classes = Infinity) => {
+export const samplePairs = (classes = Infinity, perClass = 1) => {
 	const built = new Map<string, ProjectionEntry>()
 	const entries = PROJECTION_CATALOG.map((x) => resolveProjectionEntry(x.name, built))
-	const best = new Map<string, { from: string; to: string; traits: string; hash: number }>()
+	const byClass = new Map<string, { from: string; to: string; traits: string; hash: number }[]>()
 	for (const [i, from] of entries.entries())
 		for (const to of entries.slice(i + 1)) {
 			const traits = `${[classOf(from), classOf(to)].toSorted().join(' × ')} · aspects ${sameAspect(from.aspect, to.aspect) ? 'equal' : 'differ'}`
-			const hash = Bun.hash.crc32(`${from.name}|${to.name}`)
-			if (hash < (best.get(traits)?.hash ?? Infinity)) best.set(traits, { from: from.name, to: to.name, traits, hash })
+			const pairs = byClass.get(traits) ?? []
+			pairs.push({ from: from.name, to: to.name, traits, hash: Bun.hash.crc32(`${from.name}|${to.name}`) })
+			byClass.set(traits, pairs)
 		}
 	// The first `classes` by the hash of the class, so a part of the sample is the same part every run
 	return R.pipe(
-		best.values().toArray(),
-		R.sortBy((x) => Bun.hash.crc32(x.traits)),
+		byClass.entries().toArray(),
+		R.sortBy(([traits]) => Bun.hash.crc32(traits)),
 		R.take(classes),
-		R.sortBy((x) => x.traits),
+		R.sortBy(([traits]) => traits),
+		R.flatMap(([, pairs]) =>
+			R.pipe(
+				pairs,
+				R.sortBy((x) => x.hash),
+				R.take(perClass),
+			),
+		),
 		R.map(({ hash: _, ...pair }) => pair),
 	)
 }
@@ -60,6 +68,8 @@ export const savedSampleSchema = z.object({
 			ms: z.number(),
 			pick: z.string().nullable(),
 			clean: z.boolean(),
+			/** What the pick fails on, empty for a pass; absent from runs before it was kept */
+			fails: z.array(z.string()).default([]),
 			tried: z.record(z.string(), triedSchema),
 		}),
 	),
@@ -72,6 +82,17 @@ export const readSavedSample = (file: string) =>
 		what: 'a saved sample',
 		repair: 'pass --against a file an earlier sample run wrote with --out',
 	})
+
+/** What a strategy's run fails on, by name: its error, the kinds past their limit, pops, open fills and shape measures */
+const failsOf = (unit: ReturnType<typeof summarize>) =>
+	[
+		unit.error ? `error ${unit.error.slice(0, 80).split('\n', 1)[0]}` : '',
+		...unit.weighed,
+		unit.pops.length ? `${unit.pops.length} pop${unit.pops.length > 1 ? 's' : ''}` : '',
+		unit.openFrames ? `${unit.openFrames} open fill${unit.openFrames > 1 ? 's' : ''}` : '',
+		...unit.shape,
+		unit.searched ? '' : 'unsearched',
+	].filter(Boolean)
 
 /** A run's results as a saved sample, a pair passing when its pick is clean */
 export const savedOf = (
@@ -86,11 +107,13 @@ export const savedOf = (
 		pairs: R.mapValues(pairs, (units, key) => {
 			const measured = units.filter((x) => !x.error)
 			const { pick } = pickOf(measured, (x) => R.median(x.frameMs) ?? NaN)
+			const best = pick ?? R.first(units)
 			return {
 				traits: traitsOf.get(key) ?? '',
 				ms: R.sumBy(units, (x) => x.ms),
 				pick: pick?.strategy ?? null,
 				clean: pick?.clean ?? false,
+				fails: pick?.clean ? [] : failsOf(best),
 				tried: Object.fromEntries(
 					units.map((x) => [
 						x.strategy,
@@ -115,8 +138,26 @@ const pickMs = (pair: SavedSample['pairs'][string]) => (pair.pick ? pair.tried[p
 export const sampleReport = (now: SavedSample, wallMs: number, earlier?: SavedSample) => {
 	const keys = R.sortBy(R.keys(now.pairs), (key) => now.pairs[key]?.traits ?? '')
 	const passing = keys.filter((key) => now.pairs[key]?.clean).length
+	const classes = R.groupBy(keys, (key) => now.pairs[key]?.traits ?? '')
+	const failing = keys.filter((key) => !now.pairs[key]?.clean)
 	const lines = [
 		`${passing} of ${keys.length} pairs pass (their pick is clean); wall time ${(wallMs / 1000).toFixed(0)} s; steps ${now.steps}, depth ${now.depth}`,
+		'',
+		row(['class', 'pass']),
+		row(['---', '---']),
+		...R.entries(classes).map(([traits, members]) =>
+			row([traits, `${members.filter((key) => now.pairs[key]?.clean).length}/${members.length}`]),
+		),
+		...(failing.length
+			? [
+					'',
+					'Failing pairs, each with what its best strategy fails on',
+					...failing.map((key) => {
+						const pair = now.pairs[key]
+						return `- ${key} (${pair?.traits}): ${pair?.pick ?? 'no strategy measured'} fails on ${pair?.fails.join(', ') || 'nothing recorded'}`
+					}),
+				]
+			: []),
 		'',
 		row(['pair', 'traits', 'pass', 'pick', 'frame ms', 'clean strategies', 'cpu s']),
 		row(['---', '---', '---', '---', '---', '---', '---']),
