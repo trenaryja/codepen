@@ -77,10 +77,12 @@ const spherical = ([x, y, z]: Vector): Point => [Math.atan2(y, x) * DEGREES, Mat
 /**
  * `ring` with each vertex `distance` radians of longitude into its interior along its corner's bisector, so points the ring touches more than once come apart
  * - of longitude, not of arc: raws read longitude and latitude, and a slit as wide on the sphere sweeps the longitudes near a pole that a raw drawing it as a line spreads across its map
+ * - a vertex another shares stays put: where two slits meet tip to tip, as Interrupted sinusoidal's do on its equator, each moved a slit's width along its own side, the two lengthened through each other, and a ring crossing itself there by less than ~1e-4 rad made the polygon clip keep nothing: a blend's land vanished and its outline filled solid (Ginzburg IX → Interrupted sinusoidal, t = 0.525-0.825 turning first)
  */
 export const insetRing = (ring: Ring, distance: number) => {
 	const open = ring.filter((point, i) => !R.isDeepEqual(point, ring[i - 1])).slice(0, -1)
 	const moved = open.map((point, i): Point => {
+		if (open.some((other, j) => j !== i && R.isDeepEqual(other, point))) return point
 		const vertex = cartesian(point)
 		const [previous, next] = [cartesian(open.at(i - 1) ?? point), cartesian(open[(i + 1) % open.length] ?? point)]
 		// Toward the previous vertex, and a quarter turn counterclockwise from it seen from outside
