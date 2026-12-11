@@ -8,7 +8,7 @@ import {
 } from 'https://esm.sh/d3-geo'
 import * as R from 'https://esm.sh/remeda'
 import { DEGREES, type RotationAngles } from '../../utils/rotation.utils'
-import { type Clip, moving, polygonClip, spanned, within } from './GeoMap.clip'
+import { CLIP_EPSILON, type Clip, moving, polygonClip, spanned, within } from './GeoMap.clip'
 import {
 	type Aimed,
 	type Frame,
@@ -23,7 +23,7 @@ import {
 import { CONTOUR_LATITUDES, FAR, capRadius, contourReaches } from './GeoMap.folds'
 import { holdOf } from './GeoMap.hold'
 import type { ProjectionEntry } from './GeoMap.projections'
-import type { Ring } from './GeoMap.utils'
+import { type Point, type Ring, cartesian, cross, dot } from './GeoMap.utils'
 
 export type ProjectionPair = { from: ProjectionEntry; to: ProjectionEntry; via: ProjectionEntry }
 export type ProjectionBlend = { projection: GeoProjection; notes: string[] }
@@ -280,6 +280,43 @@ export const clippedTo = (edges: (blend: GeoRawProjection) => readonly (() => nu
 	},
 })
 
+/** Colatitude, radians, inside which a ring keeps every vertex: its pole rounding (`roundPoles`' edges, 5e-7 rad off the pole) breaks the polygon clip once thinned */
+const POLAR_KEEP = 1e-3
+
+/**
+ * `chain` without the vertices within CLIP_EPSILON of the great circle between its kept ends, each dropped one lying along the arc between them; its last vertex left for the next chain
+ * - the polygon clip tests every streamed segment against every ring edge, so its cost runs with the region's vertices: Hammer retroazimuthal's holes, 181 vertices each, keep 41 (the region 565 → 185), and a frame past t = 0.5 cost 1.5-1.9x the antimeridian clip's, now 1.2-1.3x (Times and Interrupted Sinu-Mollweide → Hammer retroazimuthal, Raw)
+ * - 1e-5 kept 17 and read as a jump: Times → Hammer retroazimuthal's end 6.72 px against 6.61
+ */
+const thinChain = (chain: readonly Point[]): Point[] => {
+	const [first, last] = [chain[0], chain.at(-1)]
+	if (!first || !last || chain.length < 3) return chain.slice(0, -1)
+	const [start, end] = [cartesian(first), cartesian(last)]
+	const normal = cross(start, end)
+	const length = Math.hypot(...normal)
+	// Past a quarter turn the great circle through the ends says little of the vertices between
+	const short = length > CLIP_EPSILON && dot(start, end) > 0
+	const strays = chain.slice(1, -1).map((point) => {
+		const vector = cartesian(point)
+		const along = dot(cross(start, vector), normal) >= 0 && dot(cross(vector, end), normal) >= 0
+		return short && along && Math.abs(point[1]) < 90 - POLAR_KEEP * DEGREES
+			? Math.abs(dot(normal, vector)) / length
+			: Infinity
+	})
+	const worst = Math.max(...strays)
+	if (worst <= CLIP_EPSILON) return [first]
+	const at = 1 + (short && Number.isFinite(worst) ? strays.indexOf(worst) : Math.floor(strays.length / 2))
+	return [...thinChain(chain.slice(0, at + 1)), ...thinChain(chain.slice(at))]
+}
+
+/** `ring` thinned by `thinChain` in two halves, so no chain closes on itself */
+const thinned = (ring: Ring): Ring => {
+	const open = ring.slice(0, -1)
+	const middle = open.length >> 1
+	const kept = [...thinChain(open.slice(0, middle + 1)), ...thinChain([...open.slice(middle), ...open.slice(0, 1)])]
+	return kept.length < 3 ? ring : [...kept, ...kept.slice(0, 1)]
+}
+
 /**
  * The clip a lerp draws a frame under: the antimeridian, or where an end cut along seams draws its own region, that region cut down to the seams' domains and the circle ends' rims as one polygon clip
  * - an end's seams cut only while it outweighs the other end: its seam clip never closes, so past the half the blend drew the other end's own picture with the seam's hairline across it (Gingery → Mercator, Raw before: 13.84 px end jump at 1 - 1e-6)
@@ -297,10 +334,9 @@ const lerpClip = (frame: Frame): Clip => {
 	)
 	if (!domains.length) return withWholeRims(frame, geoClipAntimeridian)
 	const slit = frameSlit(frame)
-	const region = [...domains.map(polygonClip), ...wholeRims(frame)].reduce(
-		(kept, clip) => within(kept, clip),
-		lune([], slit).region,
-	)
+	const region = [...domains.map(polygonClip), ...wholeRims(frame)]
+		.reduce((kept, clip) => within(kept, clip), lune([], slit).region)
+		.map(thinned)
 	if (!region.length) return withWholeRims(frame, geoClipAntimeridian)
 	const rims = rimmedEnds(frame).flatMap(({ end, own }) =>
 		own !== undefined && own <= WIDEST_RIM ? [end.aim(geoClipCircle(own))] : [],
