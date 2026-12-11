@@ -8,6 +8,7 @@ import { STRATEGY_KEYS, strategyOf } from '../components/GeoMap/GeoMap.interpola
 import { HEIGHT, LAYERS, WIDTH, drawOnStage, pairOf } from '../stage'
 import { DEGREES } from '../utils/rotation.utils'
 import { changedRegion, inkChange, inkOf } from './bench.ink'
+import { solidityOf, spreadOf } from './bench.shape'
 import { FAR_PX, type Samples, hausdorff, nearest, sampleDrawing } from './bench.strokes'
 
 /**
@@ -77,6 +78,11 @@ const frameSchema = z.object({
 	motion: z.number().optional(),
 	/** Sphere and land runs left open, which SVG fills shut with a chord */
 	open: z.number().optional(),
+	/** The three measures `bench.shape` reads against the two ends' range; absent from runs before them, and `solidity` and the sizes where nothing finite is drawn */
+	shown: z.number().optional(),
+	solidity: z.number().optional(),
+	sizeBefore: z.number().optional(),
+	sizeAfter: z.number().optional(),
 })
 const popSchema = z.object({
 	t: z.number(),
@@ -160,6 +166,8 @@ type Framed = {
 	projection: GeoProjection
 	buildMs: number
 	drawMs: number
+	/** What the stage fit scaled the projection by */
+	zoom: number
 	drawing: Record<keyof typeof LAYERS, ProjectedRun[]>
 }
 /** A frame with its strokes sampled */
@@ -180,8 +188,16 @@ export const prepareJob = (job: BenchJob) => {
 		const start = performance.now()
 		const { projection } = draw(t, job.view)
 		const built = performance.now()
+		const unfitted = projection.scale()
 		const drawing = drawOnStage(projection, LAYERS, { size })
-		return { t, projection, buildMs: built - start, drawMs: performance.now() - built, drawing }
+		return {
+			t,
+			projection,
+			buildMs: built - start,
+			drawMs: performance.now() - built,
+			zoom: projection.scale() / unfitted,
+			drawing,
+		}
 	}
 	const sampling = (t: number) => {
 		const frame = drawAt(t)
@@ -311,12 +327,17 @@ export const surveyJob = (
 		const frame = frameAt(step / job.steps)
 		const moved = trackedPositions(frame.projection)
 		const diagnosis = diagnose(frame.projection)
+		const sizeAfter = spreadOf(moved)
 		frames.push({
 			t: frame.t,
 			folds: diagnosis.folds.length,
 			overlaps: diagnosis.overlaps.length,
 			tears: diagnosis.tears.length,
 			coverage: diagnosis.coverage,
+			shown: diagnosis.shown,
+			solidity: solidityOf(frame.drawing.sphere),
+			sizeAfter,
+			sizeBefore: sizeAfter === undefined ? undefined : sizeAfter / frame.zoom,
 			buildMs: frame.buildMs,
 			drawMs: frame.drawMs,
 			motion: tracked ? meanMotion(tracked, moved, size) : 0,

@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { inkOf } from './bench.ink'
 import { type BenchJob, type BenchResult, endJumps, prepareJob, searchPops, surveyJob } from './bench.measure'
 import { summarize } from './bench.report'
+import { SHAPE_MEASURES, excursionOf } from './bench.shape'
 
 /** Frames per second of the clip */
 const FPS = 30
@@ -197,7 +198,21 @@ export const watch = async (job: BenchJob, out: string) => {
 			}`,
 			'',
 			table(
-				['t', 'folds', 'overlaps', 'tears', 'coverage', 'open', 'motion px', 'ms', 'flags'],
+				[
+					't',
+					'folds',
+					'overlaps',
+					'tears',
+					'coverage',
+					'shown',
+					'solidity',
+					'size px before fit',
+					'size px after fit',
+					'open',
+					'motion px',
+					'ms',
+					'flags',
+				],
 				runs.map((group) => {
 					const fs = group.map(({ frame }) => frame)
 					const span = (pick: (f: BenchResult['frames'][number]) => number | undefined, digits?: number) => {
@@ -213,10 +228,29 @@ export const watch = async (job: BenchJob, out: string) => {
 						span((f) => f.overlaps, 0),
 						span((f) => f.tears, 0),
 						span((f) => f.coverage, 3),
+						span((f) => f.shown, 3),
+						span((f) => f.solidity, 3),
+						span((f) => f.sizeBefore, 1),
+						span((f) => f.sizeAfter, 1),
 						span((f) => f.open ?? 0, 0),
 						span((f) => f.motion, 2),
 						span((f) => f.buildMs + f.drawMs, 1),
 						flagged[group[0]?.i ?? 0]?.join(', ') || '·',
+					]
+				}),
+			),
+			'',
+			table(
+				['measure', 'ends span', 'excursion', 'at t'],
+				SHAPE_MEASURES.map((measure) => {
+					const [from, to] = [frames[0], frames.at(-1)].map((f) => (f ? measure.pick(f) : undefined))
+					const found = excursionOf(frames, measure)
+					const unit = measure.relative ? ' (share of the range top)' : ''
+					return [
+						measure.name,
+						`${fmt(from, 3)} - ${fmt(to, 3)}`,
+						found ? fmt(found.excursion, 3) + unit : '·',
+						found ? fmt(found.t, 3) : '·',
 					]
 				}),
 			),

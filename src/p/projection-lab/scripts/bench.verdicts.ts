@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { pairKey, verdictsSchema } from '../Board.status'
 import type { BenchResult } from './bench.measure'
 import { type Summary, summarize } from './bench.report'
+import { SHAPE_MEASURES, excursionOf } from './bench.shape'
 
 /** The detectors a verdict is scored against, each reading one `summarize` field; an end jump is a pop at t = 0 or 1 */
 const DETECTORS = {
@@ -13,6 +14,14 @@ const DETECTORS = {
 	tear: (x: Summary) => x.tears > 0,
 	'open fill': (x: Summary) => x.openFrames > 0,
 }
+
+/** The shape measures' excursions, each at its candidate thresholds: they trip on a result that carries the frames and the measure, and nothing reads them to fail a pair yet */
+const SHAPE_DETECTORS = SHAPE_MEASURES.flatMap((measure) =>
+	measure.thresholds.map((threshold) => ({
+		name: `${measure.name} excursion ≥ ${threshold}${measure.relative ? ' of the range top' : ''}`,
+		fires: (x: Summary) => (excursionOf(x.frames, measure)?.excursion ?? 0) >= threshold,
+	})),
+)
 
 export const readVerdicts = (file: string) => {
 	const { verdicts } = verdictsSchema.parse(JSON.parse(readFileSync(file, 'utf8')))
@@ -49,6 +58,13 @@ const reasonOf = (x: Summary) =>
 		.filter(Boolean)
 		.join('; ')
 
+/** Each shape measure's excursion with its t, as one line */
+const excursionsOf = (x: Summary) =>
+	SHAPE_MEASURES.map((measure) => {
+		const found = excursionOf(x.frames, measure)
+		return `${measure.name} ${found ? `${found.excursion.toFixed(3)} at t=${found.t.toFixed(3)}` : '·'}`
+	}).join(', ')
+
 const row = (cells: readonly (string | number)[]) => `| ${cells.join(' | ')} |`
 const table = (header: readonly string[], rows: readonly (readonly (string | number)[])[]) =>
 	[row(header), row(header.map(() => '---')), ...rows.map(row)].join('\n')
@@ -79,6 +95,7 @@ export const verdictsReport = ({
 	const count = (color: string, clean: boolean) =>
 		measured.filter((x) => x.verdict.color === color && x.summary.clean === clean).length
 	const unsearched = measured.filter((x) => !x.summary.searched).length
+	const unshaped = measured.filter((x) => SHAPE_MEASURES.every((m) => !excursionOf(x.summary.frames, m))).length
 	const disagreements = measured.filter((x) => (x.verdict.color === 'green') !== x.summary.clean)
 	const reds = measured.filter((x) => x.verdict.color === 'red')
 	const greens = measured.filter((x) => x.verdict.color === 'green')
@@ -97,12 +114,18 @@ export const verdictsReport = ({
 		'',
 		table(
 			['detector', 'reds caught', 'greens wrongly failed'],
-			R.entries(DETECTORS).map(([name, fires]) => [
+			[...R.entries(DETECTORS).map(([name, fires]) => ({ name, fires })), ...SHAPE_DETECTORS].map(({ name, fires }) => [
 				name,
 				`${reds.filter((x) => fires(x.summary)).length}/${reds.length}`,
 				`${greens.filter((x) => fires(x.summary)).length}/${greens.length}`,
 			]),
 		),
+		...(unshaped
+			? [
+					'',
+					`${unshaped} of ${measured.length} carry no shape excursion (an end jumped and the grid was skipped, or the run predates the measures): the excursion rows count only the rest`,
+				]
+			: []),
 		...(unsearched
 			? [
 					'',
@@ -119,7 +142,7 @@ export const verdictsReport = ({
 					(x) => x.verdict.key,
 				).flatMap(({ verdict, summary }) => [
 					`- ${verdict.color === 'green' ? 'GREEN, not clean' : 'RED, clean'}: ${pairKey(verdict)} · ${verdict.strategy}${verdict.note ? ` · note: ${verdict.note}` : ''}`,
-					`  - ${verdict.color === 'green' ? reasonOf(summary) : 'no detector fires'}`,
+					`  - ${verdict.color === 'green' ? reasonOf(summary) : `no detector fires; excursions: ${excursionsOf(summary)}`}`,
 					...(glossaryFor(verdict.note, vision) ? [`  - glossary: ${glossaryFor(verdict.note, vision)}`] : []),
 				])
 			: ['none']),

@@ -12,6 +12,8 @@ export type ProjectionDiagnosis = {
 	tears: Point[][]
 	/** Share of the sphere's area drawn unclipped, untorn, right way round and uncovered, judged by grid cell */
 	coverage: number
+	/** Share of the sphere's area whose grid cells have all four corners unclipped, whatever way round or torn they draw */
+	shown: number
 }
 
 const STEP = 10
@@ -159,8 +161,9 @@ export const diagnoseProjection = (projection: GeoProjection): ProjectionDiagnos
 				[corners[i]?.[j], eastOf(corners, i)[j], eastOf(corners, i)[j + 1], corners[i]?.[j + 1]],
 				R.isDefined,
 			)
-			if (!intact || quad.length < 4) return { ...cell, quad: [], area: 0 }
-			return { ...cell, quad, area: areaAt([longitude + STEP / 2, latitude - STEP / 2]) }
+			const shown = quad.length === 4
+			if (!intact || !shown) return { ...cell, shown, quad: [], area: 0 }
+			return { ...cell, shown, quad, area: areaAt([longitude + STEP / 2, latitude - STEP / 2]) }
 		}),
 	)
 	const sign = Math.sign(R.sumBy(cells, (cell) => Math.sign(cell.area))) || 1
@@ -169,7 +172,13 @@ export const diagnoseProjection = (projection: GeoProjection): ProjectionDiagnos
 		(cell) => cell.area * sign < 0,
 	)
 	const covered = overlapping(drawn)
+	const total = R.sumBy(cells, (cell) => cell.weight)
 	return {
+		shown:
+			R.sumBy(
+				cells.filter((cell) => cell.shown),
+				(cell) => cell.weight,
+			) / total,
 		folds: folded.map((cell) => cell.quad),
 		overlaps: [...covered].map((cell) => cell.quad),
 		tears,
@@ -177,6 +186,6 @@ export const diagnoseProjection = (projection: GeoProjection): ProjectionDiagnos
 			R.sumBy(
 				drawn.filter((cell) => !covered.has(cell)),
 				(cell) => cell.weight,
-			) / R.sumBy(cells, (cell) => cell.weight),
+			) / total,
 	}
 }
