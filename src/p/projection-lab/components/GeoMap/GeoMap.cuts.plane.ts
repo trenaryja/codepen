@@ -20,7 +20,7 @@ import {
 	rimRadius,
 	ringBetween,
 } from './GeoMap.ends'
-import { CONTOUR_LATITUDES, FAR, capRadius, contourReaches } from './GeoMap.folds'
+import { CONTOUR_LATITUDES, FAR, FOLD_STEP, capRadius, contourReaches } from './GeoMap.folds'
 import { holdOf } from './GeoMap.hold'
 import type { ProjectionEntry } from './GeoMap.projections'
 import { type Point, type Ring, cartesian, cross, dot } from './GeoMap.utils'
@@ -118,24 +118,38 @@ export const KEEPS_MARGIN = 2e-3
 /**
  * Where the frame's ends show a fold: inside each limited end's keeps, and with `rimMargin` each rim, that many radians wider; none when every point counts
  * - a fold outside a limited end's keeps is hidden by the cut at its domain (`domainsOf`), and a search reading it as visible cut the blend short of the end's own picture: Armadillo's south back, hidden by its limit, read as a fold at t = 1e-8, reach 0° (Armadillo → Airocean, Lune and Own after)
- * - a rim for Contour, Own and Both, whose per-latitude reaches the rim's circle clip cuts: one reaching past Satellite's, which no fold marks, left a stray band, Ginzburg IX → Satellite's end 136.00 px; Both at no margin drew Craig's tails, 136.00 px (Bromley → Craig); a lune's reaches are meridians, which no margin serves: 0 drew Craig's tails (Lune) and 1e-3 Satellite's band, so Lune reads none
+ * - a rim for Contour, Own and Both, whose per-latitude reaches the rim's circle clip cuts: one reaching past Satellite's, which no fold marks, left a stray band, Ginzburg IX → Satellite's end 136.00 px; Both at no margin drew Craig's tails, 136.00 px (Bromley → Craig); a lune's reaches are meridians, which no margin serves: 0 drew Craig's tails (Lune) and 1e-3 Satellite's band, so Lune reads none and `clippedTo` gives its edges the rim apart (`atRim`, `cap`)
  * - a rim wider than its own: at it Craig's raw turns back, and a fold read hidden there let the circle clip 1e-6 rad wider draw 136 px tails at t = 1 - 1e-6 (Bromley → Craig, Contour); 1e-3 rad wide still drew them, 2e-3 (KEEPS_MARGIN) did not
  */
-export const keepsOf = ({ from, to, t }: Frame, rimMargin?: number) => {
-	const kept = [from, to].flatMap((end) => end.keeps ?? [])
-	const rims = (
+export const keepsOf = (frame: Frame, rimMargin?: number) => {
+	const kept = [frame.from, frame.to].flatMap((end) => end.keeps ?? [])
+	const rimmed = rimsOf(frame, rimMargin)
+	if (!kept.length && !rimmed) return
+	return (longitude: number, latitude: number) =>
+		kept.every((keep) => keep(longitude, latitude - KEEPS_MARGIN) && keep(longitude, latitude + KEEPS_MARGIN)) &&
+		(rimmed?.(longitude, latitude) ?? true)
+}
+
+/** Each circle rim in the frame, round its end's center */
+const circlesOf = ({ from, to, t }: Frame) =>
+	(
 		[
 			[from, t],
 			[to, 1 - t],
 		] as const
 	).flatMap(([end, away]) => {
 		const radius = rimRadius(end.entry.cut, away)
-		return rimMargin === undefined || radius === undefined ? [] : { center: end.center, radius: radius + rimMargin }
+		return radius === undefined ? [] : { center: end.center, radius }
 	})
-	if (!kept.length && !rims.length) return
+
+/** Where each of the frame's rims, `rimMargin` radians wider, holds a point; none without a margin or a rim */
+const rimsOf = (frame: Frame, rimMargin?: number) => {
+	const rims = circlesOf(frame)
+	if (rimMargin === undefined || !rims.length) return
 	return (longitude: number, latitude: number) =>
-		kept.every((keep) => keep(longitude, latitude - KEEPS_MARGIN) && keep(longitude, latitude + KEEPS_MARGIN)) &&
-		rims.every(({ center, radius }) => geoDistance([longitude * DEGREES, latitude * DEGREES], center) < radius)
+		rims.every(
+			({ center, radius }) => geoDistance([longitude * DEGREES, latitude * DEGREES], center) < radius + rimMargin,
+		)
 }
 
 /**
@@ -319,16 +333,59 @@ export const shaped =
 	({ from, to }, frameAt) =>
 		heldOn((t, view) => frameAt(from, to, t, view), shape)
 
+/** Radians either side of a rim its own fold lies within: the stencil and the walk's bisection leave it 2.3e-5 in (Craig's, Satellite's); wider, a real fold dropped out of the reach, a pop at the lune's edge (0.115° dropped Orthographic → Azimuthal equal-area's 179.64° to 180°, 6.3 px) */
+const RIM_FOLD = 1e-4
+
+/**
+ * Where a point lies within `RIM_FOLD` of one of the frame's rims, or on a parallel one misses: a fold there is the rim's own turn or a parallel's none of which shows, no lune edge
+ * - a fold farther out on a parallel the rim reaches still cuts the lune where it lies: read as nothing, the lune stayed whole past Airy's disc, an end jump 104.5 px against 76 (Airy → Wiechel)
+ */
+const atRimOf = (frame: Frame) => {
+	const rims = circlesOf(frame)
+	if (!rims.length) return
+	return (longitude: number, latitude: number) =>
+		rims.some(
+			({ center, radius }) =>
+				Math.abs(geoDistance([longitude * DEGREES, latitude * DEGREES], center) - radius) < RIM_FOLD ||
+				Math.abs(latitude - center[1] / DEGREES) > radius,
+		)
+}
+
+/** The parallels, 1° apart and short of the poles where every longitude is one point, `rimReach` reads a rim's longitudes at */
+const RIM_PARALLELS = R.range(-89, 90).map((degrees) => degrees / DEGREES)
+/**
+ * The longitude, radians either side of the central meridian, past which none of the frame's rims holds a point, short of it by the fold search's stencil, so a lune cut at it leaves out the band a clip circle a hair wider than a rim's own draws; the sphere's when no rim holds
+ * - read on the parallels `RIM_PARALLELS` give: a rim holding one whole reaches π on it
+ */
+const rimReach = (frame: Frame) =>
+	Math.min(
+		FAR,
+		...circlesOf(frame).map(({ center, radius }) => {
+			const [centerLongitude = 0, centerLatitude = 0] = center.map((angle) => angle / DEGREES)
+			const reach = Math.max(
+				...RIM_PARALLELS.map((latitude) => {
+					const cosine =
+						(Math.cos(radius) - Math.sin(latitude) * Math.sin(centerLatitude)) /
+						(Math.cos(latitude) * Math.cos(centerLatitude))
+					return cosine >= 1 ? 0 : Math.abs(centerLongitude) + (cosine <= -1 ? Math.PI : Math.acos(cosine))
+				}),
+			)
+			return reach - 2 * FOLD_STEP
+		}),
+	)
+
 /** The blend clipped to `cut`'s fold-free region, cut down to each end's own clip, domain and rim */
 export const clippedTo = (
 	edges: (
 		blend: GeoRawProjection,
 		keeps?: (longitude: number, latitude: number) => boolean,
+		atRim?: (longitude: number, latitude: number) => boolean,
+		cap?: number,
 	) => readonly (() => number)[],
 	cut: typeof lune,
 	rimMargin?: number,
 ): Shape => ({
-	edges: (frame, blend) => edges(blend, keepsOf(frame, rimMargin)),
+	edges: (frame, blend) => edges(blend, keepsOf(frame, rimMargin), atRimOf(frame), rimReach(frame)),
 	draw: (frame, blend, reaches) => {
 		const slit = frameSlit(frame)
 		const { notes, region } = cut(reaches, slit)

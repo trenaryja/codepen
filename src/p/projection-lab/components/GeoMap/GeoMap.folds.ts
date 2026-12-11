@@ -76,17 +76,26 @@ const foldsKept = (blend: GeoRawProjection, keeps?: Keeps) => {
 		: foldsAnywhere
 }
 
-/** The longitude where the blend first folds, at any latitude, where `keeps` holds */
-export const luneReach = (blend: GeoRawProjection, keeps?: Keeps) => [
+/**
+ * The longitude where the blend first folds, at any latitude, where `keeps` holds, and no farther than `cap`
+ * - a fold where `atRim` holds is not one: it is the rim's own, where its raw turns back, which the rim's clip cuts. Read, it cropped the end's disc to its narrowest parallel, or to nothing where a parallel lies past the rim and the blend folds on all of it (Satellite's, from t = 1e-6: a frame fit with scale -0 and translate NaN)
+ * - judged where the first fold lies, since `keeps` gating the walk steps over the narrow band a fold keeps inside a rim, and so over Craig's
+ * - `cap` is where the rims' discs end, which the lune cuts at: a clip circle a hair wider than a rim's own draws its tails beyond it, 136 px (Bromley → Craig)
+ * - the walks run to `FAR`, never to `cap`: the walk's samples run to its limit, and a fold sliver between two of them is read where the bisection lands, so a limit of `cap` moved Orthographic → Azimuthal equal-area's reach 0.03° and popped it 4.3 px
+ */
+export const luneReach = (blend: GeoRawProjection, keeps?: Keeps, atRim?: Keeps, cap = FAR) => [
 	() => {
 		const folds = foldsKept(blend, keeps)
-		return LUNE_LATITUDES.reduce(
-			(nearest, latitude) =>
-				Math.min(
-					reachAlong((distance) => folds(distance, latitude), nearest, FOLD_PAST),
-					reachAlong((distance) => folds(-distance, latitude), nearest, FOLD_PAST),
-				),
-			FAR,
+		const walk = (side: number, latitude: number, nearest: number) => {
+			const reach = reachAlong((distance) => folds(side * distance, latitude), nearest, FOLD_PAST)
+			return reach < nearest && atRim?.(side * reach, latitude) ? nearest : reach
+		}
+		return Math.min(
+			cap,
+			LUNE_LATITUDES.reduce(
+				(nearest, latitude) => Math.min(walk(1, latitude, nearest), walk(-1, latitude, nearest)),
+				FAR,
+			),
 		)
 	},
 ]
