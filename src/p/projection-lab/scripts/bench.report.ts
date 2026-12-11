@@ -1,9 +1,9 @@
 import * as R from 'https://esm.sh/remeda'
-import { readFileSync } from 'node:fs'
-import { type PopPlace, pairKey, strategyLookup } from '../Board.status'
+import { type PopPlace, pairKey } from '../Board.status'
 import { STRATEGY_KEYS } from '../components/GeoMap/GeoMap.interpolate'
 import { PROJECTION_CATALOG, PROJECTION_FAMILIES } from '../components/GeoMap/GeoMap.projections'
-import { type BenchResult, INK_SHAPE, POP_PX, benchResultSchema, canonical, endJumps } from './bench.measure'
+import { type BenchResult, INK_SHAPE, POP_PX, endJumps } from './bench.measure'
+import { readResults } from './bench.parse'
 import { shapeFailures } from './bench.shape'
 
 const median = (xs: readonly number[]) => R.sortBy(xs, R.identity())[Math.floor(xs.length / 2)] ?? NaN
@@ -172,12 +172,7 @@ export const pickPerPair = <T extends Omit<Summary, 'frames'>>(units: readonly T
 }
 
 export const report = (file: string) => {
-	const strategiesBetween = strategyLookup()
-	const units = readFileSync(file, 'utf8')
-		.split('\n')
-		.filter(Boolean)
-		.flatMap((line) => canonical(benchResultSchema.parse(JSON.parse(line)), strategiesBetween) ?? [])
-		.map(summarize)
+	const units = [...readResults(file)].map(summarize)
 	// A strategy's record is whole only where its pops were searched
 	const byStrategy = R.groupBy(
 		units.filter((x) => x.searched),

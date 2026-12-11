@@ -6,8 +6,8 @@ import {
 	resolveProjectionEntry,
 } from '../components/GeoMap/GeoMap.projections'
 import type { BenchResult } from './bench.measure'
+import { parseFile } from './bench.parse'
 import { pickOf, summarize } from './bench.report'
-import { parseFile } from './bench.verdicts'
 
 /** How a projection opens the sphere, limited or not, read from its entry and never from its name or family */
 const classOf = ({ cut, limited }: ProjectionEntry) =>

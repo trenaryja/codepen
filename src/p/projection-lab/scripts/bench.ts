@@ -21,11 +21,15 @@ import { VIA, VIEW } from '../stage'
 import { compact, writeBoard } from './bench.board'
 import type { BenchJob, BenchResult } from './bench.measure'
 import { type PairJob, failedPair, jobsOf, measurePair, pairJobSchema, pairResultSchema } from './bench.pair'
+import { readResults, refuse } from './bench.parse'
 import { profile } from './bench.profile'
 import { report, summarize } from './bench.report'
 import { type SavedSample, readSavedSample, samplePairs, sampleReport, savedOf } from './bench.sample'
-import { type Judged, mainVerdicts, readResults, readVerdicts, refuse, verdictsReport } from './bench.verdicts'
+import { type Judged, mainVerdicts, readVerdicts, verdictsReport } from './bench.verdicts'
 import { watch } from './bench.watch'
+
+const OUT_REPAIR =
+	'pass --out a file this verb wrote (JSON lines of results), or a path that does not exist yet to start one'
 
 /** The process's time before any verb runs, module loading included */
 const STARTED_MS = performance.now()
@@ -231,7 +235,7 @@ const run = async (all = jobsFromFlags(), defaultHosts?: string) => {
 		done.add(jobKey(result))
 		if (values.board) summaries.set(jobKey(result), compact(summarize(result)))
 	}
-	for (const result of existsSync(out) ? readResults(out) : []) land(result)
+	for (const result of existsSync(out) ? readResults(out, OUT_REPAIR) : []) land(result)
 	let boardAt = -Infinity
 	/** At most once a minute while results land, since a full matrix's board takes seconds to build */
 	const board = (now: boolean) => {
@@ -310,7 +314,7 @@ const judging = async () => {
 	const started = performance.now()
 	await run(pairs, 'justin-mac')
 	const keyOf = (verdict: Judged) => jobKey({ ...pairJob(verdict), strategy: verdict.strategy })
-	const results = new Map(readResults(out).map((result) => [jobKey(result), result] as const))
+	const results = new Map(readResults(out, OUT_REPAIR).map((result) => [jobKey(result), result] as const))
 	console.log(
 		verdictsReport({
 			judged,
@@ -471,7 +475,7 @@ else if (verb === 'board') {
 	const latest = new Map(
 		files
 			.values()
-			.flatMap(readResults)
+			.flatMap((file) => readResults(file))
 			.map((result) => [jobKey(result), compact(summarize(result))] as const),
 	)
 	console.log(writeBoard(latest.values().toArray()))
