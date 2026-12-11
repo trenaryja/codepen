@@ -8,7 +8,7 @@ import { STRATEGY_KEYS, strategyOf } from '../components/GeoMap/GeoMap.interpola
 import { HEIGHT, LAYERS, WIDTH, drawOnStage, pairOf } from '../stage'
 import { DEGREES } from '../utils/rotation.utils'
 import { changedRegion, inkChange, inkOf, landShareOf } from './bench.ink'
-import { solidityOf, spreadOf, topShareOf } from './bench.shape'
+import { outlineRatioOf, solidityOf, spreadOf, topShareOf } from './bench.shape'
 import { FAR_PX, type Samples, hausdorff, nearest, sampleDrawing } from './bench.strokes'
 
 /**
@@ -90,6 +90,8 @@ const frameSchema = z.object({
 	/** The share of the sphere's filled pixels the land fills, and the largest landmass's share of the land runs' summed area; absent from runs before them, and where nothing finite is drawn */
 	landShare: z.number().optional(),
 	topShare: z.number().optional(),
+	/** The natural log of the outline's width over its height; absent from runs before it, and where nothing finite is drawn */
+	outlineRatio: z.number().optional(),
 })
 const popSchema = z.object({
 	t: z.number(),
@@ -371,6 +373,7 @@ export const surveyJob = (
 			solidity: solidityOf(frame.drawing.sphere),
 			landShare: landShareOf(frame.drawing, size),
 			topShare: topShareOf(frame.drawing.land),
+			outlineRatio: outlineRatioOf(frame.drawing.sphere),
 			sizeAfter,
 			sizeBefore: sizeAfter === undefined ? undefined : sizeAfter / frame.zoom,
 			buildMs: frame.buildMs,

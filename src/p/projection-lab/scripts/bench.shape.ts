@@ -1,7 +1,7 @@
 import * as R from 'https://esm.sh/remeda'
 import type { ProjectedRun } from '../components/GeoMap/GeoMap.draw'
 
-/** What a grid frame records of its shape: the share of the sphere drawn, its outline's solidity, the tracked points' spread before and after the stage fit, the share of the sphere's filled area the land fills, and the largest landmass's share of the land */
+/** What a grid frame records of its shape: the share of the sphere drawn, its outline's solidity, the tracked points' spread before and after the stage fit, the share of the sphere's filled area the land fills, the largest landmass's share of the land, and the log of its outline's width to height */
 export type ShapeFrame = {
 	t: number
 	shown?: number
@@ -10,6 +10,7 @@ export type ShapeFrame = {
 	sizeAfter?: number
 	landShare?: number
 	topShare?: number
+	outlineRatio?: number
 }
 
 type Xy = readonly [number, number]
@@ -63,6 +64,18 @@ export const solidityOf = (outline: readonly ProjectedRun[]) => {
 }
 
 /**
+ * The natural log of the drawn outline's width over its height, the box around the sphere layer's finite points; undefined when nothing finite is drawn or the box has no width or height
+ * - in log space a map twice as wide as high and one twice as high as wide sit equally far from square (±0.69)
+ */
+export const outlineRatioOf = (outline: readonly ProjectedRun[]) => {
+	const points = outline.flatMap(finitePoints)
+	if (!points.length) return
+	const [xs, ys] = [points.map(([x]) => x), points.map(([, y]) => y)]
+	const [width, height] = [Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)]
+	return width > 0 && height > 0 ? Math.log(width / height) : undefined
+}
+
+/**
  * The largest land run's share of the land runs' summed areas, each run one landmass's outline as the clip leaves it; undefined when no land is drawn
  * - one fill inflating over the rest reads high
  */
@@ -95,6 +108,14 @@ export const SIZE_EXCURSION = 0.25
  * - of the five reds the landshare row named it catches Eckert III and Natural Earth → Conic conformal (Via, excursion 0.68 and 0.76), Hammer → Conic conformal (Both, 0.96) and Stereographic → Azimuthal equidistant (Cap, 0.56); Mercator → Van der Grinten IV (Via) stays clean at every threshold
  */
 export const LAND_SHARE_EXCURSION = 0.25
+
+/**
+ * The outline's log width to height ratio leaving the range its ends span by this fails a blend (0.2 is a ratio 1.22 times either end's)
+ * - scored over the 179 verdicts (11 reds, 168 greens), reds caught / greens wrongly failed: 0.1: 3/11, 3/168; 0.15: 3/11, 3/168; this 0.2: 3/11, 0/168; 0.3: 2/11, 0/168; 0.5: 1/11, 0/168
+ * - the highest excursion of a green clean without it is 0.179 (Ginzburg IX → Polyconic, Raw, at t = 0.531), the lowest of the reds it catches 0.223 (Mercator → Van der Grinten IV, Via, at t = 0.5; its outline's width to height runs 0.87, 2.0, 1.6), so the limit sits 0.021 from either and a blend between them is the unknown; the green past it, Ginzburg IX → Gingery (Both before, 0.193), already fails on its overlaps and pop
+ * - catches the other two reds the measure moves: Laskowski → Craig (Lune, 0.564) and Stereographic → Ginzburg IX (Both, 0.351)
+ */
+export const OUTLINE_RATIO_EXCURSION = 0.2
 
 /**
  * The shape measures a frame carries, each read against the range its two ends span
@@ -130,6 +151,13 @@ export const SHAPE_MEASURES: readonly {
 		relative: false,
 		thresholds: [0.05, 0.1, 0.2, 0.3],
 	},
+	{
+		name: 'outline ratio',
+		pick: (f) => f.outlineRatio,
+		relative: false,
+		thresholds: [0.1, 0.15, OUTLINE_RATIO_EXCURSION, 0.3, 0.5],
+		limit: OUTLINE_RATIO_EXCURSION,
+	},
 	{ name: 'size before fit', pick: (f) => f.sizeBefore, relative: true, thresholds: [0.1, 0.25, 0.5] },
 	{
 		name: 'size after fit',
@@ -148,12 +176,12 @@ export const shapeFailures = (frames: readonly ShapeFrame[]) =>
 		(measure) => measure.limit !== undefined && (excursionOf(frames, measure)?.excursion ?? 0) >= measure.limit,
 	).map((measure) => measure.name)
 
-/** How far the interior frames' `measure` leaves the range its two end frames span, and at which t; undefined when an end is missing or NaN, both ends are 0 (nothing to leave), or every interior frame lacks it */
+/** How far the interior frames' `measure` leaves the range its two end frames span, and at which t; undefined when an end is missing or NaN, a relative measure's ends are both 0 (nothing to leave), or every interior frame lacks it */
 export const excursionOf = (frames: readonly ShapeFrame[], measure: ShapeMeasure) => {
 	const [first, last] = [frames[0], frames.at(-1)]
 	const [start, end] = [first, last].map((frame) => (frame ? measure.pick(frame) : undefined))
 	if (frames.length < 3 || start === undefined || end === undefined) return
-	if (!Number.isFinite(start) || !Number.isFinite(end) || (start === 0 && end === 0)) return
+	if (!Number.isFinite(start) || !Number.isFinite(end) || (measure.relative && start === 0 && end === 0)) return
 	const [lo, hi] = [Math.min(start, end), Math.max(start, end)]
 	let found: { excursion: number; t: number } | undefined
 	for (const frame of frames.slice(1, -1)) {

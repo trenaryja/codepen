@@ -16,10 +16,10 @@ const table = (header: readonly string[], rows: readonly (readonly (string | num
 /**
  * What a blend's folds, overlaps, tears and pops must reach to fail it: stage px² past the worse end for a fold, overlap or tear (a frame counts only where its count also passes the worse end's), ink change and changed px² for a pop
  * - `thresholds`: the candidates the verdicts verb scores; `limit`: the one in use, scored as the detector itself; a pop needs both its ink and its area
- * - scored over the 179 verdicts (11 reds, 168 greens), reds caught / greens wrongly failed, the verdict's count of any fold, overlap or tear past the worse end failing 14 greens at 6 reds, and these limits 7 at 6:
+ * - the verdicts verb scores each of these against the 179 verdicts, reds caught / greens wrongly failed; the scores below were read from it at the time each limit was set:
  * - fold, 1000 px²: 0/11, 0/168 (any: 0/11, 4/168; 300: 0/11, 2/168); no red folds, so the limit sits just above the greens' largest, 914
- * - overlap, 3000 px²: 0/11, 3/168 (any: 1/11, 8/168; 300: 1/11, 7/168; 1000: 0/11, 5/168); the red Satellite (vertical perspective) → Craster parabolic (Both) laps 433 px² and stays caught by its tears and pops
- * - tear, any: 1/11, 4/168; every threshold to 1000 px² scores alike, since the greens that tear cover 12790-24821 px² and the red 2552, and 3000 loses the red
+ * - overlap, 3000 px²: 0/11, 3/168 (any: 1/11, 8/168; 300: 1/11, 7/168; 1000: 0/11, 5/168); the red Satellite (vertical perspective) → Craster parabolic (Both) laps 433 px² and stays caught by its pops, solidity and land share
+ * - tear: the limit stays 0 and the verdicts verb scores it at 0 of the reds and none of the greens since a tear counts only where the arc the clip draws jumps (8da7b76); read its scores there, not here
  * - pop ink 0.1: 1/11, 4/168 inside, 3/11, 0/168 at an end (0.05: 3/168 at an end, 6/168 inside); under it a stroke pop is a seam, among them three greens' 12 px pop at an end, ink 0.05
  * - pop area, any: scores alike at every threshold from 1 to 3000 px², so none is set; the 0.26-ink pops of 247000-294000 px² it can't tell from the red's 130000-242000
  * - not lowered, left failing for the user: the 0.26-ink pops (Ginzburg IX and Wagner IV → Interrupted sinusoidal, Ginzburg IX → Interrupted Mollweide hemispheres, all Both before); ink 0.3 would pass them and still catch the red's 0.30 pop, 0.04 over the greens' on one red
