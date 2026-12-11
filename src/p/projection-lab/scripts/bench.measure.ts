@@ -326,6 +326,14 @@ export const surveyJob = (
 				;[moved, region, ink, near] = [across.moved, across.region, R.pick(across, ['ink', 'x', 'y']), sampled]
 			} else near = frameAt(t)
 			const change = lap(meter, 'raster', () => shapeChange(near, { frame: endFrame, ink: endInk }, size, whole))
+			// A NaN reads as no jump and would save as null: a saved job fails here, naming the frame; `whole` (watch) is a view and still shows it
+			const unread = [change.fit, change.shape].some((x) => !Number.isFinite(x))
+			if (unread && !whole) {
+				const { projection } = near
+				throw new Error(
+					`the ${end ? 'to' : 'from'} end's fit is not a number at t ${t} from it (fit ${change.fit}, shape ${change.shape}): the frame's scale is ${projection.scale()} and translate ${projection.translate().join(',')}`,
+				)
+			}
 			fit = Math.max(fit, change.fit)
 			shape = Math.max(shape, change.shape)
 			// The verdict reads the most over the depths, so the first depth to show a jump settles it

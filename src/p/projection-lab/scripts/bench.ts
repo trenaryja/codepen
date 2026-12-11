@@ -21,7 +21,7 @@ import { VIA, VIEW } from '../stage'
 import { compact, writeBoard } from './bench.board'
 import type { BenchJob, BenchResult } from './bench.measure'
 import { type PairJob, failedPair, jobsOf, measurePair, pairJobSchema, pairResultSchema } from './bench.pair'
-import { readResults, refuse } from './bench.parse'
+import { parseText, readResults, refuse } from './bench.parse'
 import { profile } from './bench.profile'
 import { report, summarize } from './bench.report'
 import { type SavedSample, causesReport, readSavedSample, samplePairs, sampleReport, savedOf } from './bench.sample'
@@ -280,7 +280,10 @@ const run = async (all = jobsFromFlags(), defaultHosts?: string, file?: string) 
 					console.error(`${name}: ${line}`)
 					continue
 				}
-				const { results, ...pair } = pairResultSchema.parse(JSON.parse(line))
+				const { results, ...pair } = parseText(`${name}'s result line`, line, pairResultSchema, {
+					what: 'a pair result',
+					repair: 'rerun on the same --out to resume; the pairs before this one are saved',
+				})
 				flying.delete(pairJobKey(pair))
 				const stamped = results.map((x) => ({ ...x, host: name }))
 				// One append per pair, so a run cut short leaves each pair whole or absent

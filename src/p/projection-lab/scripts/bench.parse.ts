@@ -9,10 +9,30 @@ export function refuse(message: string): never {
 	process.exit(1)
 }
 
-const causeOf = (error: unknown) => {
+const namedSchema = z.object({
+	from: z.string().optional(),
+	to: z.string().optional(),
+	strategy: z.string().optional(),
+	results: z.array(z.unknown()).optional(),
+})
+
+/** The pair and strategy a refused value belongs to, read from the value itself: a result line names both, a pair's line the pair and the strategy of the result the field sits in */
+const whoseOf = (value: unknown, path: readonly PropertyKey[]) => {
+	const line = namedSchema.safeParse(value).data
+	const result = path[0] === 'results' ? namedSchema.safeParse(line?.results?.[Number(path[1])]).data : line
+	return [
+		line?.from && line.to ? `${line.from} → ${line.to}` : '',
+		result?.strategy ? `strategy ${result.strategy}` : '',
+	]
+		.filter(Boolean)
+		.join(', ')
+}
+
+const causeOf = (error: unknown, value?: unknown) => {
 	const issue = error instanceof z.ZodError ? error.issues[0] : undefined
+	const whose = issue ? whoseOf(value, issue.path) : ''
 	return issue
-		? `${issue.path.join('.') || 'the value'}: ${issue.message}`
+		? `${whose ? `${whose}: ` : ''}${issue.path.join('.') || 'the value'}: ${issue.message}`
 		: error instanceof Error
 			? error.message
 			: String(error)
@@ -28,11 +48,14 @@ const readText = (file: string, kind: FileKind) => {
 	}
 }
 
-const parseText = <T extends z.ZodType>(place: string, text: string, schema: T, kind: FileKind): z.infer<T> => {
+/** One JSON value parsed against `schema`; a value the schema refuses is named by its pair and strategy where it carries them, and a refusal exits, leaving what the caller already appended */
+export const parseText = <T extends z.ZodType>(place: string, text: string, schema: T, kind: FileKind): z.infer<T> => {
+	let value: unknown
 	try {
-		return schema.parse(JSON.parse(text))
+		value = JSON.parse(text)
+		return schema.parse(value)
 	} catch (error) {
-		refuse(`${place} is not ${kind.what}: ${causeOf(error)}. ${kind.repair}`)
+		refuse(`${place} is not ${kind.what}: ${causeOf(error, value)}. ${kind.repair}`)
 	}
 }
 
