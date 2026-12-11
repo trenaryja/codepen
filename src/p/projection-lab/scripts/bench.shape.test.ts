@@ -21,3 +21,18 @@ test('excursionOf scores a blend between two zero ends of a non-relative measure
 test('excursionOf leaves a relative measure with two zero ends unscored', () => {
 	expect(excursionOf(frames('sizeAfter', [0, 1, 0]), measure('size after fit'))).toBeUndefined()
 })
+
+/** Clause: a size path that overshoots its end and returns reads as backtracking by the overshoot over the range top, at the frame furthest back */
+test('excursionOf reads the backtrack of a path that passes its end and turns back', () => {
+	const found = excursionOf(frames('sizeAfter', [200, 150, 100, 120]), measure('size backtrack'))
+	expect(found?.excursion).toBeCloseTo(20 / 200)
+	expect(found?.t).toBe(1)
+})
+
+/** Clause: a path that moves at constant speed reads pace 1, and one that spends its change in one interior step reads it as a multiple of the even pace */
+test('excursionOf reads the pace of the fastest interior step against the even pace', () => {
+	const even = frames('sizeAfter', [100, 90, 81, 72.9, 65.61, 59.049])
+	expect(excursionOf(even, measure('size pace'))?.excursion).toBeCloseTo(1)
+	const rushed = frames('sizeAfter', [100, 100, 100, 50, 50, 50])
+	expect(excursionOf(rushed, measure('size pace'))?.excursion).toBeCloseTo(5)
+})

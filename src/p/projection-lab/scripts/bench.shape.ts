@@ -117,11 +117,64 @@ export const LAND_SHARE_EXCURSION = 0.25
  */
 export const OUTLINE_RATIO_EXCURSION = 0.2
 
+/** A frame's t and the value a measure picks from it, the finite ones only */
+export type PathPoint = { t: number; value: number }
+
+/**
+ * How far the path turns back from the furthest it has gone toward its end, as a share of the range top: 0 for a path that only moves toward its end
+ * - a path whose ends are equal has no direction to turn back from, and reads undefined (its excursion measure reads it)
+ * - the t is where the path stands furthest back from its best
+ */
+export const backtrackOf = (path: readonly PathPoint[]) => {
+	const [first, last] = [path[0], path.at(-1)]
+	if (path.length < 3 || !first || !last || first.value === last.value) return
+	const [direction, top] = [Math.sign(last.value - first.value), Math.max(first.value, last.value)]
+	let [best, found] = [0, { excursion: 0, t: first.t }]
+	for (const { t, value } of path) {
+		const progress = direction * (value - first.value)
+		best = Math.max(best, progress)
+		if ((best - progress) / top > found.excursion) found = { excursion: (best - progress) / top, t }
+	}
+	return found
+}
+
+/** A size path whose ends are under this log ratio apart (a 10% change) has no pace to measure a step against */
+const PACE_MIN_TRAVEL = Math.log(1.1)
+
+/**
+ * The fastest step between consecutive frames over the even pace, in log size (a zoom is a ratio): 1 for a path at constant speed
+ * - the ends' own steps are left out: an end jump is the end check's, and a green's first step reads up to 21 (Bromley → Craig, Contour) against 9.9 for its fastest interior one
+ * - undefined where the ends are under `PACE_MIN_TRAVEL` apart, or fewer than three steps remain; the t is the middle of the fastest step
+ */
+export const paceOf = (path: readonly PathPoint[]) => {
+	const sizes = path.map(({ t, value }) => ({ t, value: Math.log(value) }))
+	const [first, last] = [sizes[0], sizes.at(-1)]
+	if (sizes.length < 5 || !first || !last) return
+	const net = Math.abs(last.value - first.value)
+	if (!(net >= PACE_MIN_TRAVEL)) return
+	let found: { excursion: number; t: number } | undefined
+	for (const [i, { t, value }] of sizes.entries()) {
+		const before = sizes[i - 1]
+		if (!before || i === 1 || i === sizes.length - 1) continue
+		const pace = (Math.abs(value - before.value) * (sizes.length - 1)) / net
+		if (!found || pace > found.excursion) found = { excursion: pace, t: (t + before.t) / 2 }
+	}
+	return found
+}
+
+/**
+ * The size after fit turning back from the furthest it has gone toward its end, by this share of the range top, fails a blend
+ * - scored over the 179 verdicts (11 reds, 168 greens; 178 measured, an end jump skipping the rest's grid), reds caught / greens wrongly failed: 0.05: 6/10, 24/168; 0.1: 6/10, 5/168; this 0.15: 5/10, 0/168; 0.2: 3/10, 0/168
+ * - the highest of the greens is 0.142 (Collignon → Ginzburg IX, Raw, at its last step), the lowest of the five reds it catches 0.154 (Stereographic → Azimuthal equidistant, Cap), so the limit sits 0.008 from the green and 0.004 from the red; each of the five already fails another detector, so no verdict changes
+ * - Orthographic → Stereographic (Lune) reads 0.006 at this commit: its fit size falls from 232 to 130 by t 0.8 and stays, and the last step to 120.5 is an end jump
+ */
+export const SIZE_BACKTRACK = 0.15
+
 /**
  * The shape measures a frame carries, each read against the range its two ends span
  * - `relative`: the excursion is a share of the range's top, for px and for a share that sits near 0.2 at both ends; the others are fractions already
  * - `thresholds`: the candidates the verdicts verb scores
- * - `limit`: the excursion that counts against clean; shown share has none, since no threshold tried separated its reds from its greens (0.05 fails 2 reds and 4 greens), nor has top landmass share, the largest run's share of the land's area (0.05: 4/11 reds, 22/168 greens; 0.1: 2/11, 11/168; 0.2: 1/11, 0/168, the red one already caught; 0.3: 0/11, 0/168), which Mercator → Van der Grinten IV (Via) moves 0.095 and Natural Earth → Conic conformal (Via) 0.077
+ * - `limit`: the excursion that counts against clean; size pace (the fastest interior step over the even pace in log size) has none, since its 7 measured reds read 2.7-8.0 and the greens reach 9.9 (Ginzburg IX → Gingery) and 8.7 (Orthographic → Hammer): 3: 6/10, 17/168; 5: 4/10, 8/168; 8: 0/10, 2/168; shown share has none, since no threshold tried separated its reds from its greens (0.05 fails 2 reds and 4 greens), nor has top landmass share, the largest run's share of the land's area (0.05: 4/11 reds, 22/168 greens; 0.1: 2/11, 11/168; 0.2: 1/11, 0/168, the red one already caught; 0.3: 0/11, 0/168), which Mercator → Van der Grinten IV (Via) moves 0.095 and Natural Earth → Conic conformal (Via) 0.077
  */
 export const SHAPE_MEASURES: readonly {
 	name: string
@@ -129,6 +182,8 @@ export const SHAPE_MEASURES: readonly {
 	relative: boolean
 	thresholds: readonly number[]
 	limit?: number
+	/** Reads the whole path of `pick` instead of its range excursion: the measure's reading and the t it sits at */
+	path?: (path: readonly PathPoint[]) => { excursion: number; t: number } | undefined
 }[] = [
 	{ name: 'shown share', pick: (f) => f.shown, relative: false, thresholds: [0.02, 0.05, 0.1] },
 	{
@@ -166,6 +221,15 @@ export const SHAPE_MEASURES: readonly {
 		thresholds: [0.1, SIZE_EXCURSION, 0.5],
 		limit: SIZE_EXCURSION,
 	},
+	{
+		name: 'size backtrack',
+		pick: (f) => f.sizeAfter,
+		relative: false,
+		thresholds: [0.1, SIZE_BACKTRACK, 0.2],
+		limit: SIZE_BACKTRACK,
+		path: backtrackOf,
+	},
+	{ name: 'size pace', pick: (f) => f.sizeAfter, relative: false, thresholds: [2, 3, 4, 6], path: paceOf },
 ]
 
 export type ShapeMeasure = (typeof SHAPE_MEASURES)[number]
@@ -176,8 +240,22 @@ export const shapeFailures = (frames: readonly ShapeFrame[]) =>
 		(measure) => measure.limit !== undefined && (excursionOf(frames, measure)?.excursion ?? 0) >= measure.limit,
 	).map((measure) => measure.name)
 
+/** What a path measure reads of the frames' picked values, finite ones only; undefined when an end has none, since what is left of a path is not the path */
+const pathExcursionOf = (
+	frames: readonly ShapeFrame[],
+	read: (path: readonly PathPoint[]) => { excursion: number; t: number } | undefined,
+	pick: (f: ShapeFrame) => number | undefined,
+) => {
+	const path = frames
+		.map((frame) => ({ t: frame.t, value: pick(frame) ?? NaN }))
+		.filter(({ value }) => Number.isFinite(value))
+	const [first, last] = [frames[0], frames.at(-1)]
+	return first && last && path[0]?.t === first.t && path.at(-1)?.t === last.t ? read(path) : undefined
+}
+
 /** How far the interior frames' `measure` leaves the range its two end frames span, and at which t; undefined when an end is missing or NaN, a relative measure's ends are both 0 (nothing to leave), or every interior frame lacks it */
 export const excursionOf = (frames: readonly ShapeFrame[], measure: ShapeMeasure) => {
+	if (measure.path) return pathExcursionOf(frames, measure.path, measure.pick)
 	const [first, last] = [frames[0], frames.at(-1)]
 	const [start, end] = [first, last].map((frame) => (frame ? measure.pick(frame) : undefined))
 	if (frames.length < 3 || start === undefined || end === undefined) return

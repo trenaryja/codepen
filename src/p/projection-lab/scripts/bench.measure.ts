@@ -270,13 +270,13 @@ const inkAcross = (
 
 /**
  * How `near` differs from `end` once its fit is lined up with the end's: how far the rescale lining them up moves a stage corner, and the summed ink change of the most changed region, its pixels each changed INK_SHADING or more
+ * - the ink is read at any fit, so the shape of a 'fit only' jump reads small and a picture change reads 57 or more
  * - lined up: Ginzburg IX → HEALPix's fit rescaled 0.53 px at the corners across its start (Own), region 173 over the whole map, and judged green in playback
  */
 const shapeChange = (
 	near: Framed,
 	{ frame: end, ink: endInk }: { frame: Framed; ink: Float32Array },
 	size: readonly [number, number],
-	whole: boolean,
 ) => {
 	const ratio = end.projection.scale() / near.projection.scale()
 	const [endX, endY] = end.projection.translate()
@@ -287,8 +287,7 @@ const shapeChange = (
 	const [width, height] = size
 	const corners = [0, width].flatMap((x) => [0, height].map((y) => Math.hypot(linedUp(x, 0) - x, linedUp(y, 1) - y)))
 	const fit = Math.max(...corners)
-	// A fit rescaling POP_PX has the end jumping whatever its shape reads, so a check that only judges skips the ink
-	if (!whole && fit >= POP_PX) return { fit, shape: 0 }
+	// The shape is read even where the fit rescales POP_PX and the end jumps already: it tells a jump of the fit alone from one of the picture
 	const lined = R.mapValues(near.drawing, (runs) =>
 		runs.map(({ points, closed }) => {
 			const moved = new Float64Array(points.length)
@@ -325,7 +324,7 @@ export const surveyJob = (
 				const across = lap(meter, 'raster', () => inkAcross(sampled, endFrame, size, new Map([[endFrame, endInk]])))
 				;[moved, region, ink, near] = [across.moved, across.region, R.pick(across, ['ink', 'x', 'y']), sampled]
 			} else near = frameAt(t)
-			const change = lap(meter, 'raster', () => shapeChange(near, { frame: endFrame, ink: endInk }, size, whole))
+			const change = lap(meter, 'raster', () => shapeChange(near, { frame: endFrame, ink: endInk }, size))
 			// A NaN reads as no jump and would save as null: a saved job fails here, naming the frame; `whole` (watch) is a view and still shows it
 			const unread = [change.fit, change.shape].some((x) => !Number.isFinite(x))
 			if (unread && !whole) {
