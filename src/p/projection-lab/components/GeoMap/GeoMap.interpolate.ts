@@ -3,20 +3,19 @@ import type { RotationAngles } from '../../utils/rotation.utils'
 import { edgeHeld, horizonCut } from './GeoMap.cuts.limited'
 import {
 	bothCuts,
-	cap,
+	capCuts,
 	clippedTo,
 	contour,
 	heldOn,
+	KEEPS_MARGIN,
 	lerped,
 	lune,
 	ownCuts,
-	projectBlend,
-	rimRadii,
 	shaped,
 	type FrameAt,
 	type Prepare,
 } from './GeoMap.cuts.plane'
-import { capRadius, contourReaches, luneReach } from './GeoMap.folds'
+import { contourReaches, luneReach } from './GeoMap.folds'
 import type { ProjectionEntry } from './GeoMap.projections'
 import { timed, turnsBetween } from './GeoMap.turns'
 
@@ -58,19 +57,13 @@ export const CUTS = {
 		label: 'Contour',
 		blurb:
 			'The lune with its fold found per latitude and per side, so the edge follows the fold instead of the worst latitude cropping every other.',
-		prepare: shaped(clippedTo(contourReaches, contour)),
+		prepare: shaped(clippedTo(contourReaches, contour, KEEPS_MARGIN)),
 	},
 	cap: {
 		label: 'Cap',
 		blurb:
-			'No cut at all: a circle clip at the nearest fold in any direction. Clean when both raws are seamless (azimuthal to azimuthal); anything with an antimeridian seam tears.',
-		prepare: shaped({
-			edges: (frame, blend) => capRadius(blend, rimRadii(frame)),
-			draw: (frame, blend, edges) => {
-				const capped = cap(edges)
-				return { projection: projectBlend(blend, frame, capped.clip), notes: capped.notes }
-			},
-		}),
+			'No cut of its own: a circle clip at the nearest fold in any direction, inside the clip of each seamed or limited end. Clean when both raws are seamless (azimuthal to azimuthal); anything with an antimeridian seam tears.',
+		prepare: shaped(capCuts),
 	},
 	own: {
 		label: 'Own cuts',

@@ -65,10 +65,21 @@ const foldTest = (raw: GeoRawProjection) => {
 	}
 }
 
-/** The longitude where the blend first folds, at any latitude */
-export const luneReach = (blend: GeoRawProjection) => [
+/** Where `keeps` holds everywhere */
+type Keeps = (longitude: number, latitude: number) => boolean
+
+/** `blend`'s fold test read only where `keeps` holds: a fold outside it is hidden, and the cut that hides it cuts it elsewhere */
+const foldsKept = (blend: GeoRawProjection, keeps?: Keeps) => {
+	const foldsAnywhere = foldTest(blend)
+	return keeps
+		? (longitude: number, latitude: number) => keeps(longitude, latitude) && foldsAnywhere(longitude, latitude)
+		: foldsAnywhere
+}
+
+/** The longitude where the blend first folds, at any latitude, where `keeps` holds */
+export const luneReach = (blend: GeoRawProjection, keeps?: Keeps) => [
 	() => {
-		const folds = foldTest(blend)
+		const folds = foldsKept(blend, keeps)
 		return LUNE_LATITUDES.reduce(
 			(nearest, latitude) =>
 				Math.min(
@@ -81,10 +92,8 @@ export const luneReach = (blend: GeoRawProjection) => [
 ]
 
 /** Where the blend first folds west, then east, of the central meridian at each contour latitude; folds outside what `keeps` holds are cut elsewhere */
-export const contourReaches = (blend: GeoRawProjection, keeps = (_longitude: number, _latitude: number) => true) => {
-	const foldsAnywhere = foldTest(blend)
-	const folds = (longitude: number, latitude: number) =>
-		keeps(longitude, latitude) && foldsAnywhere(longitude, latitude)
+export const contourReaches = (blend: GeoRawProjection, keeps?: Keeps) => {
+	const folds = foldsKept(blend, keeps)
 	return [-1, 1].flatMap((side) =>
 		CONTOUR_LATITUDES.map(
 			(latitude) => () => reachAlong((distance) => folds(side * distance, latitude / DEGREES), FAR, FOLD_PAST),
@@ -92,10 +101,10 @@ export const contourReaches = (blend: GeoRawProjection, keeps = (_longitude: num
 	)
 }
 
-/** The nearest fold in any direction from the center, or nearer, at `rims` */
-export const capRadius = (blend: GeoRawProjection, rims: readonly number[]) => [
+/** The nearest fold in any direction from the center, or nearer, at `rims`, where `keeps` holds */
+export const capRadius = (blend: GeoRawProjection, rims: readonly number[], keeps?: Keeps) => [
 	() => {
-		const folds = foldTest(blend)
+		const folds = foldsKept(blend, keeps)
 		return CAP_AZIMUTHS.reduce(
 			(nearest, azimuth) =>
 				reachAlong(

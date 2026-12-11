@@ -110,9 +110,80 @@ const cutterOf = ({ from, to }: Frame) =>
 		(end) => !end.entry.cut.seams,
 	)[0]
 
+const cuttersOf = ({ from, to }: Frame) => [from, to].filter((end) => end.domain)
+
+/** Radians off a limited end's keeps a fold reads as hidden, which its polygon edges leave in doubt: Armadillo's raw turns back at -70.00°, its south edge 1.05e-3 rad on, and the sliver between read as a fold (Armadillo → Airocean, Lune reach 0° at t = 1e-8) */
+export const KEEPS_MARGIN = 2e-3
+
+/**
+ * Where the frame's ends show a fold: inside each limited end's keeps, and with `rimMargin` each rim, that many radians wider; none when every point counts
+ * - a fold outside a limited end's keeps is hidden by the cut at its domain (`domainsOf`), and a search reading it as visible cut the blend short of the end's own picture: Armadillo's south back, hidden by its limit, read as a fold at t = 1e-8, reach 0° (Armadillo → Airocean, Lune and Own after)
+ * - a rim for Contour and Own, whose per-latitude reaches the rim's circle clip cuts: one reaching past Satellite's, which no fold marks, left a stray band, Ginzburg IX → Satellite's end 136.00 px; Both reads it exactly, a lune's reaches are meridians
+ * - a rim wider than its own: at it Craig's raw turns back, and a fold read hidden there let the circle clip 1e-6 rad wider draw 136 px tails at t = 1 - 1e-6 (Bromley → Craig, Contour); 1e-3 rad wide still drew them, 2e-3 (KEEPS_MARGIN) did not
+ */
+export const keepsOf = ({ from, to, t }: Frame, rimMargin?: number) => {
+	const kept = [from, to].flatMap((end) => end.keeps ?? [])
+	const rims = (
+		[
+			[from, t],
+			[to, 1 - t],
+		] as const
+	).flatMap(([end, away]) => {
+		const radius = rimRadius(end.entry.cut, away)
+		return rimMargin === undefined || radius === undefined ? [] : { center: end.center, radius: radius + rimMargin }
+	})
+	if (!kept.length && !rims.length) return
+	return (longitude: number, latitude: number) =>
+		kept.every((keep) => keep(longitude, latitude - KEEPS_MARGIN) && keep(longitude, latitude + KEEPS_MARGIN)) &&
+		rims.every(({ center, radius }) => geoDistance([longitude * DEGREES, latitude * DEGREES], center) < radius)
+}
+
+/**
+ * `region` cut down to a seamed end's own clip, each limited or seamed end's domain and each whole rim, as one polygon clip, and whether the seam or a domain cut it
+ * - a seamed end's clip as well as its domain: by its domain alone, Airocean's end jumped 77.87 px (Armadillo → Airocean, Lune and Contour)
+ * - not a plain end's, which the antimeridian clip already does: it drew Conic equidistant's end 2.9 px off (Wagner VI → Conic equidistant, Lune)
+ */
+const endsCut = (frame: Frame, region: readonly Ring[]) => {
+	const [cutter, domains] = [cutterOf(frame), domainsOf(cuttersOf(frame))]
+	const seamed = cutter?.entry.cut.seams ? cutter : undefined
+	return [
+		inside(capped(frame, seamed ? within(region, seamed.clip) : region), domains),
+		Boolean(seamed) || domains.length > 0,
+	] as const
+}
+
+/** `clip` after each end's own rim circle */
+const afterRims =
+	(frame: Frame, clip: Clip): Clip =>
+	(sink) =>
+		[...ownRims(frame), clip].reduceRight((stream, next) => next(stream), sink)
+
+/** The frame's raw: its ends lerped, each rimmed end with the frame's slit glued shut */
+const closedBlend = (frame: Frame) => lerpRaw(slitClosed(frame.from), slitClosed(frame.to), frame.t)
+
+/** The distinct domains `ends` draw inside, but for the frame's own slit, which its regions already keep inside; one clip per distinct domain, as cut twice along the same edges, Butterfly -> Collignon polyhedral kept slivers on arm64, 1% of its map */
+const domainsOf = (ends: readonly Aimed[]) =>
+	R.uniqueWith(
+		ends.flatMap(({ domain }) => (!domain || domain === SLIT_DOMAIN ? [] : [domain])),
+		R.isDeepEqual,
+	)
+
+/** `region` cut down to `domains` */
+const inside = (region: readonly Ring[], domains: readonly (readonly Ring[])[]) =>
+	domains.map(polygonClip).reduce((kept, clip) => within(kept, clip), region)
+
+/** The circle clips at each end's own rim, where it is narrower than the widest the frame's slit leaves */
+const ownRims = (frame: Frame) =>
+	rimmedEnds(frame).flatMap(({ end, own }) =>
+		own !== undefined && own <= WIDEST_RIM ? [end.aim(geoClipCircle(own))] : [],
+	)
+
 /** Contour's fold-free region cut down to one end's own clip, as one polygon clip; a cap when both ends are circles */
 export const ownCuts: Shape = {
-	edges: (frame, blend) => (cutterOf(frame) ? contourReaches(blend) : capRadius(blend, rimRadii(frame))),
+	edges: (frame, blend) =>
+		cutterOf(frame)
+			? contourReaches(blend, keepsOf(frame, KEEPS_MARGIN))
+			: capRadius(blend, rimRadii(frame), keepsOf(frame)),
 	draw: (frame, blend, edges) => {
 		const cutter = cutterOf(frame)
 		if (!cutter) {
@@ -121,19 +192,22 @@ export const ownCuts: Shape = {
 		}
 		const slit = frameSlit(frame)
 		const contoured = contour(edges, slit)
-		const region = cutsShort(edges, slit) ? capped(frame, within(contoured.region, cutter.clip)) : []
+		// The cutter's clip is its own; an end that keeps only part of the sphere also draws inside its domain, or its hidden side, which `keepsOf` leaves out of the reaches, shows
+		const hidden = domainsOf([frame.from, frame.to].filter(({ keeps }) => keeps))
+		const region =
+			cutsShort(edges, slit) || hidden.length
+				? inside(capped(frame, within(contoured.region, cutter.clip)), hidden)
+				: []
 		return {
 			projection: projectBlend(
-				blend,
+				closedBlend(frame),
 				frame,
-				region.length ? regionClip(region, slit) : withWholeRims(frame, cutter.clip),
+				afterRims(frame, region.length ? regionClip(region, slit) : withWholeRims(frame, cutter.clip)),
 			),
 			notes: [`cut on ${cutter.entry.name}'s seams`, ...contoured.notes],
 		}
 	},
 }
-
-const cuttersOf = ({ from, to }: Frame) => [from, to].filter((end) => end.domain)
 
 /**
  * Longitude with the band 3 slits wide inside the clamp stretched 2x, so the clamp lands on ±π
@@ -186,45 +260,23 @@ export const bothCuts: Shape = {
 	edges: (frame, blend) => {
 		const cutters = cuttersOf(frame)
 		if (!cutters.length) return ownCuts.edges(frame, blend)
-		// Each rim too: reaching past Satellite's, which no fold marks, Ginzburg IX → Satellite jumped at Satellite's end, ink 0.084
-		const rims = (
-			[
-				[frame.from, frame.t],
-				[frame.to, 1 - frame.t],
-			] as const
-		).flatMap(([end, away]) => {
-			const radius = rimRadius(end.entry.cut, away)
-			return radius === undefined ? [] : { center: end.center, radius }
-		})
-		return contourReaches(
-			blend,
-			(longitude, latitude) =>
-				cutters.every((end) => end.keeps?.(longitude, latitude) ?? true) &&
-				rims.every(({ center, radius }) => geoDistance([longitude * DEGREES, latitude * DEGREES], center) < radius),
-		)
+		return contourReaches(blend, keepsOf(frame, 0))
 	},
 	draw: (frame, blend, edges) => {
 		const cutters = cuttersOf(frame)
 		// Without a cutter the cap holds the rims, and no slit opens for them to show
 		if (!cutters.length) return ownCuts.draw(frame, blend, edges)
-		const rims = rimmedEnds(frame).flatMap(({ end, own }) =>
-			own !== undefined && own <= WIDEST_RIM ? [end.aim(geoClipCircle(own))] : [],
-		)
+		const rims = ownRims(frame)
 		const caps = wholeRims(frame)
 		const slit = frameSlit(frame)
 		const contoured = contour(edges, slit)
-		// The region already keeps inside the frame's own slit; cutting it there again only costs vertices
-		const domains = cutters.flatMap(({ domain }) => (!domain || domain === SLIT_DOMAIN ? [] : [domain]))
-		// One clip per distinct domain: cut twice along the same edges, Butterfly -> Collignon polyhedral kept slivers on arm64, 1% of its map
-		const region = [...R.uniqueWith(domains, R.isDeepEqual).map(polygonClip), ...caps].reduce(
-			(kept, clip) => within(kept, clip),
-			contoured.region,
-		)
+		const domains = domainsOf(cutters)
+		const region = caps.reduce((kept, clip) => within(kept, clip), inside(contoured.region, domains))
 		if (!region.length) return ownCuts.draw(frame, blend, readEdges(ownCuts.edges(frame, blend)))
 		const cut = domains.length || caps.length || cutsShort(edges, slit) ? regionClip(region, slit) : geoClipAntimeridian
 		const chained: Clip = (sink) => [...rims, cut].reduceRight((stream, clip) => clip(stream), sink)
 		return {
-			projection: projectBlend(lerpRaw(slitClosed(frame.from), slitClosed(frame.to), frame.t), frame, chained),
+			projection: projectBlend(closedBlend(frame), frame, chained),
 			notes: [`cut on ${cutters.map((end) => end.entry.name).join(' and ')}`, ...contoured.notes],
 		}
 	},
@@ -265,20 +317,38 @@ export const shaped =
 	({ from, to }, frameAt) =>
 		heldOn((t, view) => frameAt(from, to, t, view), shape)
 
-/** The blend clipped to `cut`'s fold-free region */
-export const clippedTo = (edges: (blend: GeoRawProjection) => readonly (() => number)[], cut: typeof lune): Shape => ({
-	edges: (_frame, blend) => edges(blend),
+/** The blend clipped to `cut`'s fold-free region, cut down to each end's own clip, domain and rim */
+export const clippedTo = (
+	edges: (
+		blend: GeoRawProjection,
+		keeps?: (longitude: number, latitude: number) => boolean,
+	) => readonly (() => number)[],
+	cut: typeof lune,
+	rimMargin?: number,
+): Shape => ({
+	edges: (frame, blend) => edges(blend, keepsOf(frame, rimMargin)),
 	draw: (frame, blend, reaches) => {
 		const slit = frameSlit(frame)
 		const { notes, region } = cut(reaches, slit)
-		const kept = capped(frame, region)
+		const [kept, cuts] = endsCut(frame, region)
 		const clip =
-			kept.length && (cutsShort(reaches, slit) || wholeRims(frame).length)
+			kept.length && (cutsShort(reaches, slit) || wholeRims(frame).length || cuts)
 				? regionClip(kept, slit)
 				: withWholeRims(frame, geoClipAntimeridian)
-		return { projection: projectBlend(blend, frame, clip), notes }
+		return { projection: projectBlend(closedBlend(frame), frame, afterRims(frame, clip)), notes }
 	},
 })
+
+/** A circle clip at the nearest fold, inside each seamed or limited end's own clip and domain */
+export const capCuts: Shape = {
+	edges: (frame, blend) => capRadius(blend, rimRadii(frame), keepsOf(frame)),
+	draw: (frame, blend, edges) => {
+		const { clip, notes } = cap(edges)
+		const slit = frameSlit(frame)
+		const [region, cuts] = endsCut(frame, within(lune([], slit).region, clip))
+		return { projection: projectBlend(blend, frame, cuts && region.length ? regionClip(region, slit) : clip), notes }
+	},
+}
 
 /** Colatitude, radians, inside which a ring keeps every vertex: its pole rounding (`roundPoles`' edges, 5e-7 rad off the pole) breaks the polygon clip once thinned */
 const POLAR_KEEP = 1e-3
