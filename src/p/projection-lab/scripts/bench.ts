@@ -387,14 +387,14 @@ const watching = async () => {
 }
 
 /**
- * The grid a sample checks at: one interval, the least a grid can be
- * - measured on the Mac at 2 jobs, nice 10, all 33 classes: 463 s at 1 step and depth 14, 674 s at 4 steps and depth 6, 951 s at 16 steps and depth 10; the ends and the prepare of each strategy are most of it, so a grid alone cannot bring the sample under 2 minutes
- * - what fits: `--sample 4`, the first 4 classes by the hash of their traits, took 79-106 s at this grid, run to run
- * - one interval has no interior frame, so `frame ms` reads – and a fold, overlap or tear between the ends is not seen; `--steps` widens the grid
+ * The grid a sample checks at: two intervals, so one interior frame shows a fold, overlap or tear between the ends
+ * - measured on the Mac at 2 jobs, nice 10, all 33 classes: 423 s at 1 step and depth 14, 514 s at 2 steps and depth 6, 461 s at 3 steps and depth 4; the ends and the prepare of each strategy are most of it, so no grid brings all 33 under 2 minutes
+ * - what fits is `SAMPLE_CLASSES` classes at this grid: 4 took 94-110 s over three runs, 5 took 125 s, 7 took 186-190 s (the first by the hash of their traits, so cost per class varies); `--sample 99` covers all 33, at about 8.5 minutes, and the remaining 29 classes cost that much more
+ * - the picks of 1 of 33 classes are clean at 2 steps and 1 at 3; at 1 step, 31 of 33 were
  */
-const SAMPLE_GRID = { steps: 1, depth: 14 }
+const SAMPLE_GRID = { steps: 2, depth: 6 }
 
-/** Classes a sample covers when `--sample` is not given: the count that fits 2 minutes; `--sample 99` covers them all, at about 8 minutes */
+/** Classes a sample covers when `--sample` is not given: the count that fits 2 minutes at `SAMPLE_GRID` (see its measurements) */
 const SAMPLE_CLASSES = 4
 
 /** Workers on this machine, niced since Justin works on it, fed every job at once; the results come back in the order the pairs finish */
@@ -405,6 +405,8 @@ const sampling = async () => {
 		refuse(`--sample is a count of classes, a positive integer (got ${values.sample})`)
 	const sample = samplePairs(classes)
 	const traitsOf = new Map(sample.map((x) => [`${x.from} → ${x.to}`, x.traits]))
+	if (values.against && !existsSync(values.against))
+		refuse(`--against ${values.against} does not exist: save a run with --out <file> first, then pass that path`)
 	const earlier: SavedSample | undefined = values.against
 		? savedSampleSchema.parse(JSON.parse(readFileSync(values.against, 'utf8')))
 		: undefined
