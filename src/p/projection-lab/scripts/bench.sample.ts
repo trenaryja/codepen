@@ -9,6 +9,7 @@ import { type BenchResult, INK_SHAPE, POP_PX, endJumps } from './bench.measure'
 import { parseFile } from './bench.parse'
 import { WEIGHED, pickOf, summarize } from './bench.report'
 import { SHAPE_MEASURES, excursionOf } from './bench.shape'
+import { FAR_PX } from './bench.strokes'
 
 /** How a projection opens the sphere, limited or not, read from its entry and never from its name or family */
 const classOf = ({ cut, limited }: ProjectionEntry) =>
@@ -222,13 +223,24 @@ export const sampleReport = (now: SavedSample, wallMs: number, earlier?: SavedSa
 	].join('\n')
 }
 
-/** One way a strategy's blend fails: the detector, what it read, and how far past its limit (1 is at it) */
-type Blocker = { detector: string; text: string; severity: number }
+/** One way a strategy's blend fails: the detector, what it read, and how far past its limit (`factor`, 1 is at it) */
+type Blocker = { detector: string; text: string; factor: number; capped?: boolean }
+
+/** Factor buckets of the detector table, each from its `min` up to the next's */
+const BUCKETS = [
+	{ name: 'under 2x', min: 0 },
+	{ name: '2-10x', min: 2 },
+	{ name: 'over 10x', min: 10 },
+]
+
+const times = (factor: number) =>
+	Number.isFinite(factor) ? `${factor < 10 ? factor.toFixed(1) : Math.round(factor)}x` : '∞x'
 
 /**
- * What a strategy's run fails on, one blocker per detector reading
+ * What a strategy's run fails on, one blocker per detector reading, each with its value, limit and factor
  * - an end jump from its fit px and shape, a pop inside by its t, px and ink (a pop at an end that an end jump already reports is not repeated), a fold, overlap or tear by its worst frame's px² past the worse end, open fills by frames, a shape measure by its excursion and t
- * - severity: each reading over its limit; a tear, whose limit is 0, over the fold's; an open fill or unsearched strategy 1; an error infinite
+ * - factor: each reading over its limit, the worse of a jump's or a pop's two; a tear, whose limit is 0, over the fold's; an open fill or unsearched strategy 1; an error infinite
+ * - `capped`: a px reading at `FAR_PX`, the ceiling stroke distances are read up to, so the real distance is at least that
  */
 const blockersOf = (unit: ReturnType<typeof summarize>): Blocker[] => {
 	const jumps = unit.ends.map((end, i) => ({ end, name: i ? 'to' : 'from', jumps: endJumps(end) }))
@@ -237,63 +249,71 @@ const blockersOf = (unit: ReturnType<typeof summarize>): Blocker[] => {
 	const shapes = unit.shape.map((name) => {
 		const measure = SHAPE_MEASURES.find((x) => x.name === name)
 		const found = measure && excursionOf(unit.frames, measure)
+		const factor = found && measure.limit ? found.excursion / measure.limit : 1
 		return {
 			detector: name,
-			text: `${name} ${found ? `${found.excursion.toFixed(2)} at t ${found.t.toFixed(2)}` : ''}`.trim(),
-			severity: found && measure.limit ? found.excursion / measure.limit : 1,
+			text: found
+				? `${name} ${found.excursion.toFixed(2)} at t ${found.t.toFixed(2)}, limit ${measure.limit?.toFixed(2)}, ${times(factor)}`
+				: name,
+			factor,
 		}
 	})
 	return [
 		...(unit.error
-			? [{ detector: 'error', text: `error ${unit.error.slice(0, 60).split('\n', 1)[0]}`, severity: Infinity }]
+			? [{ detector: 'error', text: `error ${unit.error.slice(0, 60).split('\n', 1)[0]}`, factor: Infinity }]
 			: []),
 		...jumps
 			.filter((x) => x.jumps)
-			.map(({ end, name }) => ({
-				detector: `jump ${name}`,
-				text: `jump ${name} fit ${Math.round(end.fit ?? 0)}px shape ${Math.round(end.shape ?? 0)}`,
-				severity: Math.max((end.fit ?? 0) / POP_PX, (end.shape ?? 0) / INK_SHAPE),
-			})),
+			.map(({ end, name }) => {
+				const [fit, shape] = [end.fit ?? 0, end.shape ?? 0]
+				return {
+					detector: `jump ${name}`,
+					text: `jump ${name} fit ${Math.round(fit)}px (limit ${POP_PX}px) shape ${Math.round(shape)} (limit ${INK_SHAPE}), ${times(Math.max(fit / POP_PX, shape / INK_SHAPE))}`,
+					factor: Math.max(fit / POP_PX, shape / INK_SHAPE),
+					capped: fit >= FAR_PX,
+				}
+			}),
 		...unit.pops
 			.filter((pop) => !jumpedAt(pop.where))
-			.map((pop) => ({
-				detector: 'pop',
-				text: `pop t ${pop.t.toFixed(2)} ${Math.round(pop.px)}px ink ${(pop.ink ?? 0).toFixed(2)}`,
-				severity: Math.max(pop.px / POP_PX, (pop.ink ?? 0) / WEIGHED.popInk.limit),
-			})),
-		...unit.weighed.map((kind) => ({
-			detector: kind,
-			text: `${kind} ${Math.round(areas[kind])}px²`,
-			severity: areas[kind] / (WEIGHED[kind].limit || WEIGHED.fold.limit),
-		})),
-		...(unit.openFrames ? [{ detector: 'open fill', text: `open fill ${unit.openFrames} frames`, severity: 1 }] : []),
+			.map((pop) => {
+				const factor = Math.max(pop.px / POP_PX, (pop.ink ?? 0) / WEIGHED.popInk.limit)
+				return {
+					detector: 'pop',
+					text: `pop t ${pop.t.toFixed(2)} ${Math.round(pop.px)}px (limit ${POP_PX}px) ink ${(pop.ink ?? 0).toFixed(2)} (limit ${WEIGHED.popInk.limit}), ${times(factor)}`,
+					factor,
+					capped: pop.px >= FAR_PX,
+				}
+			}),
+		...unit.weighed.map((kind) => {
+			const limit = WEIGHED[kind].limit || WEIGHED.fold.limit
+			return {
+				detector: kind,
+				text: `${kind} ${Math.round(areas[kind])}px² (limit ${limit}px²), ${times(areas[kind] / limit)}`,
+				factor: areas[kind] / limit,
+			}
+		}),
+		...(unit.openFrames
+			? [{ detector: 'open fill', text: `open fill ${unit.openFrames} frames (limit 0), 1.0x`, factor: 1 }]
+			: []),
 		...shapes,
-		...(unit.searched ? [] : [{ detector: 'unsearched', text: 'unsearched', severity: 1 }]),
+		...(unit.searched ? [] : [{ detector: 'unsearched', text: 'unsearched', factor: 1 }]),
 	]
 }
 
-/** The fewest detectors that each strategy fails at least one of; among equals the set failed most often, then by name, so the pick is the same every run */
-const blockingSet = (failed: readonly (readonly string[])[]) => {
-	const detectors = R.unique(failed.flat()).toSorted()
-	const subsets = (size: number, from = 0): string[][] =>
-		size === 0
-			? [[]]
-			: detectors.slice(from).flatMap((x, i) => subsets(size - 1, from + i + 1).map((rest) => [x, ...rest]))
-	for (let size = 1; size <= detectors.length; size++) {
-		const covering = subsets(size).filter((set) => failed.every((one) => set.some((x) => one.includes(x))))
-		if (covering.length)
-			return (
-				R.firstBy(covering, [(set) => R.sumBy(failed, (one) => set.filter((x) => one.includes(x)).length), 'desc']) ??
-				[]
-			)
-	}
-	return []
-}
+/** A strategy's nearness to passing: the fewest distinct failed detectors (not readings), then the smallest worst factor over a limit; the same pick every run */
+const nearestOf = <T extends { strategy: string; blockers: readonly Blocker[] }>(strategies: readonly T[]) =>
+	R.firstBy(
+		strategies,
+		[(x) => R.unique(x.blockers.map((b) => b.detector)).length, 'asc'],
+		[(x) => Math.max(0, ...x.blockers.map((b) => b.factor)), 'asc'],
+		[(x) => x.strategy, 'asc'],
+	)
 
 /**
  * Failing pairs of a saved sample by what blocks every strategy, from the results beside it, with no run
  * - per failing pair, a line per strategy tried: what it fails on, or clean
- * - a pair's blocking set is the smallest set of detectors each strategy fails at least one of; pairs sharing a set are grouped, with their trait classes and the three nearest to passing: the strategy with the fewest failures, then the least past their limits (`Blocker.severity` summed), named with it
+ * - per failing pair, its nearest strategy (`nearestOf`) with each detector it trips, its value, limit and factor over it; no claim is made that a detector blocks every strategy, since most pairs have a strategy that fails only mid-blend
+ * - pairs are grouped by the set of detectors their nearest strategy fails, and a table counts those detectors by factor bucket
  * - the estimate is each trait class's pass share in the sample times the catalog's pairs of that class, summed; a class the sample has no pair of is not counted, and said
  */
 export const causesReport = (now: SavedSample, results: readonly BenchResult[]) => {
@@ -306,17 +326,16 @@ export const causesReport = (now: SavedSample, results: readonly BenchResult[]) 
 	)
 	const analysed = failing.map((key) => {
 		const strategies = (byPair[key] ?? []).map(({ unit }) => ({ strategy: unit.strategy, blockers: blockersOf(unit) }))
-		const nearest = R.firstBy(
-			strategies,
-			[(x) => x.blockers.length, 'asc'],
-			[(x) => R.sumBy(x.blockers, (b) => b.severity), 'asc'],
-		)
-		const blocking = blockingSet(strategies.map((x) => x.blockers.map((b) => b.detector)))
-		return { key, traits: now.pairs[key]?.traits ?? '', strategies, nearest, blocking }
+		const nearest = nearestOf(strategies)
+		const failed = R.unique(nearest?.blockers.map((b) => b.detector) ?? []).toSorted()
+		return { key, traits: now.pairs[key]?.traits ?? '', strategies, nearest, failed }
 	})
-	const groups = R.entries(R.groupBy(analysed, (x) => x.blocking.join(' + ') || 'none recorded')).toSorted(
-		([, a], [, b]) => b.length - a.length,
-	)
+	const groups = R.entries(
+		R.groupBy(analysed, (x) => (x.nearest ? x.failed.join(' + ') || 'none recorded' : 'no strategy measured')),
+	).toSorted(([, a], [, b]) => b.length - a.length)
+	const readings = analysed.flatMap((x) => x.nearest?.blockers ?? [])
+	const detectors = R.unique(readings.map((b) => b.detector)).toSorted()
+	const bucketOf = (factor: number) => R.findLast(BUCKETS, (x) => factor >= x.min)?.name
 	const catalog = R.mapValues(Object.fromEntries(catalogClasses()), (pairs) => pairs.length)
 	const sampled = new Map(R.entries(R.groupBy(R.keys(now.pairs), (key) => now.pairs[key]?.traits ?? '')))
 	const share = [...sampled].map(([traits, keys]) => {
@@ -335,26 +354,35 @@ export const causesReport = (now: SavedSample, results: readonly BenchResult[]) 
 			...x.strategies.map((s) => `  ${s.strategy}: ${s.blockers.map((b) => b.text).join('; ') || 'clean'}`),
 		]),
 		'',
-		'## Failing pairs by the detectors no strategy escapes',
-		'blocking set: the fewest detectors each strategy of the pair fails at least one of',
+		'## Each failing pair by its nearest strategy',
+		'nearest: the strategy failing the fewest detectors, ties the smallest worst factor over a limit; factor 1 is at the limit. A failed detector here does not block the pair: other strategies may fail others, or none at an end',
+		...analysed.map(
+			(x) =>
+				`- ${x.key} by ${x.nearest?.strategy ?? 'no strategy'}: ${x.nearest?.blockers.map((b) => b.text).join('; ') || 'nothing recorded'}`,
+		),
+		'',
+		'## Failing pairs grouped by their nearest strategy’s failed detectors',
 		...groups.flatMap(([set, members]) => [
 			'',
 			`### ${set}: ${members.length} pairs`,
 			`classes: ${R.entries(R.countBy(members, (x) => x.traits))
 				.map(([traits, n]) => `${traits} ×${n}`)
 				.join('; ')}`,
-			'nearest to passing:',
-			...R.sortBy(
-				members,
-				(x) => x.nearest?.blockers.length ?? Infinity,
-				(x) => R.sumBy(x.nearest?.blockers ?? [], (b) => b.severity),
-			)
-				.slice(0, 3)
-				.map(
-					(x) =>
-						`- ${x.key} by ${x.nearest?.strategy ?? 'no strategy'}: ${x.nearest?.blockers.map((b) => b.text).join('; ') || 'nothing recorded'}`,
-				),
+			`pairs: ${members.map((x) => `${x.key} (${x.nearest?.strategy ?? '–'})`).join('; ')}`,
 		]),
+		'',
+		'## Nearest strategies’ detector readings by factor over the limit',
+		row(['detector', ...BUCKETS.map((x) => x.name), 'readings']),
+		row(['---', ...BUCKETS.map(() => '---'), '---']),
+		...detectors.map((detector) => {
+			const mine = readings.filter((b) => b.detector === detector)
+			return row([
+				detector,
+				...BUCKETS.map((x) => mine.filter((b) => bucketOf(b.factor) === x.name).length),
+				mine.length,
+			])
+		}),
+		`stroke px ${FAR_PX.toFixed(2)} is the ceiling stroke distances are read up to (FAR_PX in bench.strokes.ts): the real distance is at least that, so its factor is a floor; ${readings.filter((b) => b.capped).length} of these readings carry it`,
 		'',
 		'## Catalog-weighted pass estimate',
 		`estimate, not a measurement: about ${estimate.toFixed(0)} of the catalog's ${total - R.sumBy(unsampled, ([, n]) => n)} pairs in sampled classes pass (${((100 * estimate) / (total - R.sumBy(unsampled, ([, n]) => n))).toFixed(0)}%), from each class's sampled pass share times its catalog pairs`,
