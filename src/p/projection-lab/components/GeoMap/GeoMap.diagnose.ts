@@ -10,6 +10,12 @@ export type ProjectionDiagnosis = {
 	overlaps: Point[][]
 	/** Screen jumps inside unclipped grid edges: the raw tears there and fills draw a stripe across the gap */
 	tears: Point[][]
+	/** Stage px² the folded cells draw, as the local scale the projection draws them at says: how much of the map is mirror-imaged */
+	foldArea: number
+	/** Stage px² the lapping cells draw, both the lapping and the lapped */
+	overlapArea: number
+	/** Stage px² the polygon through the four corners of each cell with a torn edge covers: the stripe a fill draws across the gap */
+	tearArea: number
 	/** Share of the sphere's area drawn unclipped, untorn, right way round and uncovered, judged by grid cell */
 	coverage: number
 	/** Share of the sphere's area whose grid cells have all four corners unclipped, whatever way round or torn they draw */
@@ -35,6 +41,15 @@ const JUMP_PX = 4
  * - never a size in px: a frame zoomed 1400× binned each cell into millions of buckets, and diagnosis outgrew 4 GB
  */
 const BUCKETS = 32
+
+/** Area of a polygon through `points` in order, closed by a chord as SVG fills it */
+const polygonArea = (points: readonly Point[]) =>
+	Math.abs(
+		R.sumBy(points, ([x0, y0], k) => {
+			const [x1, y1] = points[(k + 1) % points.length] ?? [x0, y0]
+			return x0 * y1 - x1 * y0
+		}),
+	) / 2
 
 const distance = ([x0, y0]: Point, [x1, y1]: Point) => Math.hypot(x1 - x0, y1 - y0)
 
@@ -96,6 +111,8 @@ export const diagnoseProjection = (projection: GeoProjection): ProjectionDiagnos
 		sphere: () => {},
 	})
 	const tears: Point[][] = []
+	/** Grid edges, by name, whose arc jumps */
+	const torn = new Set<string>()
 	/** The jump between two fractions of an arc, narrowed by bisection; none when the gap closes or the jump sits on an end (a singular point such as a pole, not a tear) */
 	const jumpIn = (along: (fraction: number) => Point, from: number, to: number) => {
 		let [low, high] = [from, to]
@@ -111,7 +128,7 @@ export const diagnoseProjection = (projection: GeoProjection): ProjectionDiagnos
 		return [lowPoint, highPoint]
 	}
 	/** Whether the arc between two visible grid points draws as one piece without a jump; jumps are logged as tears */
-	const whole = (from: Point, to: Point) => {
+	const whole = (from: Point, to: Point, edge: string) => {
 		pieces = []
 		geoStream({ type: 'LineString', coordinates: [from, to] }, stream)
 		if (pieces.length !== 1) return false
@@ -123,6 +140,7 @@ export const diagnoseProjection = (projection: GeoProjection): ProjectionDiagnos
 			return R.filter([jumpIn(along, SAMPLES[k] ?? 0, fraction)], R.isTruthy)
 		})
 		tears.push(...jumps)
+		if (jumps.length) torn.add(edge)
 		return !jumps.length
 	}
 	const grid = LONGITUDES.map((longitude) => LATITUDES.map((latitude): Point => [longitude, latitude]))
@@ -135,13 +153,15 @@ export const diagnoseProjection = (projection: GeoProjection): ProjectionDiagnos
 	)
 	const visible = (i: number, j: number) => corners[i]?.[j] !== undefined
 	const meridians = grid.map((column, i) =>
-		column.slice(1).map((point, j) => visible(i, j) && visible(i, j + 1) && whole(column[j] ?? point, point)),
+		column
+			.slice(1)
+			.map((point, j) => visible(i, j) && visible(i, j + 1) && whole(column[j] ?? point, point, `m${i},${j}`)),
 	)
 	const parallels = grid.map((column, i) =>
 		column.map(
 			(point, j) =>
 				Math.abs(point[1]) === 90 ||
-				(visible(i, j) && visible((i + 1) % grid.length, j) && whole(point, eastOf(grid, i)[j] ?? point)),
+				(visible(i, j) && visible((i + 1) % grid.length, j) && whole(point, eastOf(grid, i)[j] ?? point, `p${i},${j}`)),
 		),
 	)
 	/** Signed screen area the projection draws a cell at, from its orientation at the center */
@@ -162,8 +182,13 @@ export const diagnoseProjection = (projection: GeoProjection): ProjectionDiagnos
 				R.isDefined,
 			)
 			const shown = quad.length === 4
-			if (!intact || !shown) return { ...cell, shown, quad: [], area: 0 }
-			return { ...cell, shown, quad, area: areaAt([longitude + STEP / 2, latitude - STEP / 2]) }
+			const stripe = [`p${i},${j}`, `p${i},${j + 1}`, `m${i},${j}`, `m${(i + 1) % grid.length},${j}`].some((edge) =>
+				torn.has(edge),
+			)
+				? polygonArea(quad)
+				: 0
+			if (!intact || !shown) return { ...cell, shown, quad: [], area: 0, stripe }
+			return { ...cell, shown, quad, area: areaAt([longitude + STEP / 2, latitude - STEP / 2]), stripe }
 		}),
 	)
 	const sign = Math.sign(R.sumBy(cells, (cell) => Math.sign(cell.area))) || 1
@@ -179,6 +204,9 @@ export const diagnoseProjection = (projection: GeoProjection): ProjectionDiagnos
 				cells.filter((cell) => cell.shown),
 				(cell) => cell.weight,
 			) / total,
+		foldArea: R.sumBy(folded, (cell) => Math.abs(cell.area)),
+		overlapArea: R.sumBy([...covered], (cell) => Math.abs(cell.area)),
+		tearArea: R.sumBy(cells, (cell) => cell.stripe),
 		folds: folded.map((cell) => cell.quad),
 		overlaps: [...covered].map((cell) => cell.quad),
 		tears,

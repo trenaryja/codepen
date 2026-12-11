@@ -70,6 +70,10 @@ const frameSchema = z.object({
 	folds: z.number(),
 	overlaps: z.number(),
 	tears: z.number(),
+	/** Stage px² the folded, lapping and torn cells draw, which `summarize` weighs; absent from runs before them */
+	foldArea: z.number().optional(),
+	overlapArea: z.number().optional(),
+	tearArea: z.number().optional(),
 	coverage: z.number(),
 	buildMs: z.number(),
 	/** Fit and draw */
@@ -91,6 +95,9 @@ const popSchema = z.object({
 	y: z.number(),
 	/** The largest change in ink any pixel sees across it; absent from runs before ink was measured */
 	ink: z.number().optional(),
+	/** Pixels whose ink changed INK_POP or more across it, the area a person sees change, and the summed ink change of the most changed region of them; absent from runs before them */
+	area: z.number().optional(),
+	mass: z.number().optional(),
 	/** Width in t of the interval the search settled the pop on; absent from runs before the search stopped early */
 	width: z.number().optional(),
 })
@@ -262,7 +269,9 @@ const inkAcross = (
 			moved.ink = Math.max(moved.ink, ink)
 			if (ink >= INK_POP) moved.px = Math.max(moved.px, px)
 		}
-	return { ...inkChange(before, after, size), moved, region: changedRegion(before, after, size, INK_POP) }
+	let pixels = 0
+	for (let i = 0; i < before.length; i++) if (Math.abs((before[i] ?? 0) - (after[i] ?? 0)) >= INK_POP) pixels++
+	return { ...inkChange(before, after, size), moved, pixels, region: changedRegion(before, after, size, INK_POP) }
 }
 
 /**
@@ -319,8 +328,8 @@ export const surveyJob = (
 			let near: Framed
 			if (i === 0) {
 				const sampled = sampledAt(t)
-				const { moved: m, region: r, ...rest } = inkAcross(sampled, endFrame, size, new Map([[endFrame, endInk]]))
-				;[moved, region, ink, near] = [m, r, rest, sampled]
+				const across = inkAcross(sampled, endFrame, size, new Map([[endFrame, endInk]]))
+				;[moved, region, ink, near] = [across.moved, across.region, R.pick(across, ['ink', 'x', 'y']), sampled]
 			} else near = frameAt(t)
 			const change = shapeChange(near, { frame: endFrame, ink: endInk }, size, whole)
 			fit = Math.max(fit, change.fit)
@@ -344,6 +353,9 @@ export const surveyJob = (
 			folds: diagnosis.folds.length,
 			overlaps: diagnosis.overlaps.length,
 			tears: diagnosis.tears.length,
+			foldArea: diagnosis.foldArea,
+			overlapArea: diagnosis.overlapArea,
+			tearArea: diagnosis.tearArea,
 			coverage: diagnosis.coverage,
 			shown: diagnosis.shown,
 			solidity: solidityOf(frame.drawing.sphere),
@@ -427,7 +439,8 @@ export const searchPops = ({ job, size, sampledAt }: Prepared) => {
 			const right = hausdorff(mid.samples, high.samples, left.px)
 			;[low, high] = left.px >= right.px ? [low, mid] : [mid, high]
 		}
-		pops.push({ t, ...gap, width, ink: inkAcross(low, high, size).moved.ink })
+		const across = inkAcross(low, high, size)
+		pops.push({ t, ...gap, width, ink: across.moved.ink, area: across.pixels, mass: across.region.mass })
 	}
 	return pops
 }

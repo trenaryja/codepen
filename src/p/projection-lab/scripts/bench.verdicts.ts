@@ -2,21 +2,62 @@ import * as R from 'https://esm.sh/remeda'
 import { readFileSync } from 'node:fs'
 import { pairKey, verdictsSchema } from '../Board.status'
 import type { BenchResult } from './bench.measure'
-import { type Summary, summarize } from './bench.report'
+import { type Summary, WEIGHED, summarize } from './bench.report'
 import { SHAPE_MEASURES, type ShapeMeasure, excursionOf } from './bench.shape'
+
+/** The places a pop sits, by the detector that reads them: an end jump is a pop at t = 0 or 1 */
+const ENDS = ['start', 'end']
+const INSIDE = ['middle', 'inside']
+
+/** Whether a blend has a pop at `places` reaching `ink` and `area` px²; an end an end check failed without a stroke pop counts at any */
+const popping = (x: Summary, places: readonly string[], ink: number, area: number) =>
+	x.allPops.some(
+		(pop) => places.includes(pop.where) && (pop.ink ?? Infinity) >= ink && (pop.area ?? Infinity) >= area,
+	) || x.missed.some((end) => places.includes(end.where))
 
 /** The detectors a verdict is scored against, each reading one `summarize` field, a shape measure by its limit; an end jump is a pop at t = 0 or 1 */
 const DETECTORS = {
-	'end jump': (x: Summary) => x.pops.some((pop) => pop.where === 'start' || pop.where === 'end'),
-	pop: (x: Summary) => x.pops.some((pop) => pop.where === 'middle' || pop.where === 'inside'),
-	fold: (x: Summary) => x.folds > 0,
-	overlap: (x: Summary) => x.overlaps > 0,
-	tear: (x: Summary) => x.tears > 0,
+	'end jump': (x: Summary) => popping(x, ENDS, WEIGHED.popInk.limit, WEIGHED.popArea.limit),
+	pop: (x: Summary) => popping(x, INSIDE, WEIGHED.popInk.limit, WEIGHED.popArea.limit),
+	fold: (x: Summary) => x.weighed.includes('fold'),
+	overlap: (x: Summary) => x.weighed.includes('overlap'),
+	tear: (x: Summary) => x.weighed.includes('tear'),
 	'open fill': (x: Summary) => x.openFrames > 0,
 	...Object.fromEntries(
 		SHAPE_MEASURES.filter((m) => m.limit !== undefined).map((m) => [m.name, (x: Summary) => x.shape.includes(m.name)]),
 	),
 }
+
+/** Each weighed measure at each candidate threshold but its limit, which `DETECTORS` scores as the detector: stage px² past the worse end for folds, overlaps and tears; ink change and changed px² for a pop at an end and inside */
+const WEIGHED_DETECTORS = [
+	...(['fold', 'overlap', 'tear'] as const).flatMap((kind) =>
+		WEIGHED[kind].thresholds
+			.filter((threshold) => threshold !== WEIGHED[kind].limit)
+			.map((threshold) => ({
+				name: `${kind} area ≥ ${threshold} px²`,
+				fires: (x: Summary) => x[`${kind}Area`] >= threshold,
+			})),
+	),
+	...(
+		[
+			['end jump', ENDS],
+			['pop', INSIDE],
+		] as const
+	).flatMap(([name, places]) => [
+		...WEIGHED.popInk.thresholds
+			.filter((ink) => ink !== WEIGHED.popInk.limit)
+			.map((ink) => ({
+				name: `${name} ink ≥ ${ink}`,
+				fires: (x: Summary) => popping(x, places, ink, WEIGHED.popArea.limit),
+			})),
+		...WEIGHED.popArea.thresholds
+			.filter((area) => area !== WEIGHED.popArea.limit)
+			.map((area) => ({
+				name: `${name} changed area ≥ ${area} px²`,
+				fires: (x: Summary) => popping(x, places, WEIGHED.popInk.limit, area),
+			})),
+	]),
+]
 
 /** The shape measures' excursions at each candidate threshold but the limit, which `DETECTORS` scores as the detector */
 const SHAPE_DETECTORS = SHAPE_MEASURES.flatMap((measure) =>
@@ -57,13 +98,14 @@ const excursionText = (x: Summary, measure: ShapeMeasure) => {
 const reasonOf = (x: Summary) =>
 	[
 		x.error ? `error: ${x.error}` : '',
-		x.folds ? `folds +${x.folds}` : '',
-		x.overlaps ? `overlaps +${x.overlaps}` : '',
-		x.tears ? `tears +${x.tears}` : '',
+		x.weighed.includes('fold') ? `folds +${x.folds} (${x.foldArea.toFixed(0)} px²)` : '',
+		x.weighed.includes('overlap') ? `overlaps +${x.overlaps} (${x.overlapArea.toFixed(0)} px²)` : '',
+		x.weighed.includes('tear') ? `tears +${x.tears} (${x.tearArea.toFixed(0)} px²)` : '',
 		x.openFrames ? `${x.openFrames} frames with a fill open` : '',
 		...SHAPE_MEASURES.filter((m) => x.shape.includes(m.name)).map((m) => `${m.name} excursion ${excursionText(x, m)}`),
 		...x.pops.map(
-			(pop) => `pop ${pop.where} t=${pop.t.toFixed(3)} ${pop.px.toFixed(1)} px, ink ${(pop.ink ?? NaN).toFixed(2)}`,
+			(pop) =>
+				`pop ${pop.where} t=${pop.t.toFixed(3)} ${pop.px.toFixed(1)} px, ink ${(pop.ink ?? NaN).toFixed(2)}, ${('area' in pop ? (pop.area ?? NaN) : NaN).toFixed(0)} px² changed`,
 		),
 		x.searched ? '' : 'pops unsearched (another detector had already failed it)',
 	]
@@ -122,11 +164,13 @@ export const verdictsReport = ({
 		'',
 		table(
 			['detector', 'reds caught', 'greens wrongly failed'],
-			[...R.entries(DETECTORS).map(([name, fires]) => ({ name, fires })), ...SHAPE_DETECTORS].map(({ name, fires }) => [
-				name,
-				`${reds.filter((x) => fires(x.summary)).length}/${reds.length}`,
-				`${greens.filter((x) => fires(x.summary)).length}/${greens.length}`,
-			]),
+			[...R.entries(DETECTORS).map(([name, fires]) => ({ name, fires })), ...WEIGHED_DETECTORS, ...SHAPE_DETECTORS].map(
+				({ name, fires }) => [
+					name,
+					`${reds.filter((x) => fires(x.summary)).length}/${reds.length}`,
+					`${greens.filter((x) => fires(x.summary)).length}/${greens.length}`,
+				],
+			),
 		),
 		...(unshaped
 			? [

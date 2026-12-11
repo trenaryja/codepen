@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { type PopPlace, pairKey, strategyLookup } from '../Board.status'
 import { STRATEGY_KEYS } from '../components/GeoMap/GeoMap.interpolate'
 import { PROJECTION_CATALOG, PROJECTION_FAMILIES } from '../components/GeoMap/GeoMap.projections'
-import { type BenchResult, INK_POP, INK_SHAPE, POP_PX, benchResultSchema, canonical, endJumps } from './bench.measure'
+import { type BenchResult, INK_SHAPE, POP_PX, benchResultSchema, canonical, endJumps } from './bench.measure'
 import { shapeFailures } from './bench.shape'
 
 const median = (xs: readonly number[]) => R.sortBy(xs, R.identity())[Math.floor(xs.length / 2)] ?? NaN
@@ -13,7 +13,47 @@ const percent = (part: number, whole: number) => `${Math.round((100 * part) / wh
 const table = (header: readonly string[], rows: readonly (readonly (string | number)[])[]) =>
 	[header, header.map(() => '---'), ...rows].map((row) => `| ${row.join(' | ')} |`).join('\n')
 
-/** Interior frames judged against the worse end, so a map that tears or laps by design isn't charged for it; a shape measure leaving its ends' range by its limit fails too, a stroke pop under INK_POP is a seam, and an end's jump no stroke pop found counts as one; unsearched pops count as none, so cost is a floor */
+/**
+ * What a blend's folds, overlaps, tears and pops must reach to fail it: stage px² past the worse end for a fold, overlap or tear (a frame counts only where its count also passes the worse end's), ink change and changed px² for a pop
+ * - `thresholds`: the candidates the verdicts verb scores; `limit`: the one in use, scored as the detector itself; a pop needs both its ink and its area
+ * - scored over the 179 verdicts (11 reds, 168 greens), reds caught / greens wrongly failed, the verdict's count of any fold, overlap or tear past the worse end failing 14 greens at 6 reds, and these limits 7 at 6:
+ * - fold, 1000 px²: 0/11, 0/168 (any: 0/11, 4/168; 300: 0/11, 2/168); no red folds, so the limit sits just above the greens' largest, 914
+ * - overlap, 3000 px²: 0/11, 3/168 (any: 1/11, 8/168; 300: 1/11, 7/168; 1000: 0/11, 5/168); the red Satellite (vertical perspective) → Craster parabolic (Both) laps 433 px² and stays caught by its tears and pops
+ * - tear, any: 1/11, 4/168; every threshold to 1000 px² scores alike, since the greens that tear cover 12790-24821 px² and the red 2552, and 3000 loses the red
+ * - pop ink 0.1: 1/11, 4/168 inside, 3/11, 0/168 at an end (0.05: 3/168 at an end, 6/168 inside); under it a stroke pop is a seam, among them three greens' 12 px pop at an end, ink 0.05
+ * - pop area, any: scores alike at every threshold from 1 to 3000 px², so none is set; the 0.26-ink pops of 247000-294000 px² it can't tell from the red's 130000-242000
+ * - not lowered, left failing for the user: the 0.26-ink pops (Ginzburg IX and Wagner IV → Interrupted sinusoidal, Ginzburg IX → Interrupted Mollweide hemispheres, all Both before); ink 0.3 would pass them and still catch the red's 0.30 pop, 0.04 over the greens' on one red
+ */
+export const WEIGHED = {
+	fold: { thresholds: [1, 10, 30, 100, 300, 1000, 3000], limit: 1000 },
+	overlap: { thresholds: [1, 10, 30, 100, 300, 1000, 3000], limit: 3000 },
+	tear: { thresholds: [1, 10, 30, 100, 300, 1000, 3000], limit: 0 },
+	popInk: { thresholds: [0.02, 0.05, 0.1, 0.2, 0.3, 0.5], limit: 0.1 },
+	popArea: { thresholds: [1, 10, 30, 100, 300, 1000, 3000], limit: 0 },
+}
+
+/** The frame field each count's area is in */
+const AREA_OF = { folds: 'foldArea', overlaps: 'overlapArea', tears: 'tearArea' } as const
+
+/**
+ * Each interior frame's `kind` beyond the worse end's: its stage px² past the worse end's where its count also passes the worse end's, else 0
+ * - a run before areas were measured has its count beyond stand for unbounded area
+ * - the count gates since area alone charged a frame for a bigger stripe or lobe than an end's with as many of them: Ginzburg IX → Cox (Raw) tore as often as both ends, 13857 px² more
+ */
+const excessesOf = (frames: BenchResult['frames'], kind: 'folds' | 'overlaps' | 'tears') => {
+	const area = AREA_OF[kind]
+	const measured = frames.every((frame) => frame[area] !== undefined)
+	const [first, last] = [frames[0], frames.at(-1)]
+	const worse = Math.max(first?.[kind] ?? 0, last?.[kind] ?? 0)
+	const worseArea = Math.max(first?.[area] ?? 0, last?.[area] ?? 0)
+	return frames
+		.slice(1, -1)
+		.map((frame) => (frame[kind] <= worse ? 0 : measured ? Math.max(0, (frame[area] ?? 0) - worseArea) : Infinity))
+}
+/** Whether an excess fails against its limit: any at all when the limit is 0 */
+const exceeds = (beyond: number, limit: number) => beyond > 0 && beyond >= limit
+
+/** Interior frames judged against the worse end, so a map that tears or laps by design isn't charged for it; a shape measure leaving its ends' range by its limit fails too, a stroke pop under WEIGHED's ink and area is a seam, and an end's jump no stroke pop found counts as one; unsearched pops count as none, so cost is a floor */
 export const summarize = (result: BenchResult) => {
 	const { frames, ends } = result
 	const [first, last] = [frames[0], frames.at(-1)]
@@ -25,41 +65,50 @@ export const summarize = (result: BenchResult) => {
 	const placeOf = (t: number, width = 0): PopPlace =>
 		near(t, 0, width) ? 'start' : near(t, 1, width) ? 'end' : near(t, 0.5, width) ? 'middle' : 'inside'
 	const placed = (result.pops ?? []).map((pop) => ({ ...pop, where: placeOf(pop.t, pop.width) }))
-	const seen = placed.filter((pop) => (pop.ink ?? Infinity) >= INK_POP)
+	const seen = placed.filter(
+		(pop) => (pop.ink ?? Infinity) >= WEIGHED.popInk.limit && (pop.area ?? Infinity) >= WEIGHED.popArea.limit,
+	)
 	const missed = ends
 		.map((end, i) => ({ ...end, t: i, where: placeOf(i) }))
 		.filter((end) => endJumps(end) && seen.every((pop) => pop.where !== end.where))
 	const pops = [...seen, ...missed]
 	const openFrames = frames.filter((frame) => (frame.open ?? 0) > 0).length
 	const shape = shapeFailures(frames)
-	const [folds, overlaps, tears] = [excess('folds'), excess('overlaps'), excess('tears')]
-	const badFrames = interior.filter((frame) =>
-		(['folds', 'overlaps', 'tears'] as const).some(
-			(kind) => frame[kind] > Math.max(first?.[kind] ?? 0, last?.[kind] ?? 0),
-		),
+	const excesses = {
+		fold: excessesOf(frames, 'folds'),
+		overlap: excessesOf(frames, 'overlaps'),
+		tear: excessesOf(frames, 'tears'),
+	}
+	const weighed = (['fold', 'overlap', 'tear'] as const).filter((kind) =>
+		excesses[kind].some((beyond) => exceeds(beyond, WEIGHED[kind].limit)),
+	)
+	const badFrames = interior.filter((_, i) =>
+		(['fold', 'overlap', 'tear'] as const).some((kind) => exceeds(excesses[kind][i] ?? 0, WEIGHED[kind].limit)),
 	).length
 	const motion = frames.slice(1).map((x) => x.motion ?? NaN)
 	return {
 		...result,
 		host: result.host ?? 'local',
-		folds,
-		overlaps,
-		tears,
+		/** The most folds, overlaps and tears an interior frame counts past the worse end */
+		folds: excess('folds'),
+		overlaps: excess('overlaps'),
+		tears: excess('tears'),
+		/** The worst interior frame's px² past the worse end, each kind */
+		foldArea: Math.max(0, ...excesses.fold),
+		overlapArea: Math.max(0, ...excesses.overlap),
+		tearArea: Math.max(0, ...excesses.tear),
+		/** The kinds past their limit */
+		weighed,
 		pops,
+		/** Every pop the search found, those under the limits too, and the ends whose jump no stroke pop found */
+		allPops: placed,
+		missed,
 		badFrames,
 		seams: placed.length - seen.length,
 		openFrames,
 		shape,
 		searched: result.pops !== null,
-		clean:
-			result.pops !== null &&
-			!result.error &&
-			!folds &&
-			!overlaps &&
-			!tears &&
-			!pops.length &&
-			!openFrames &&
-			!shape.length,
+		clean: result.pops !== null && !result.error && !weighed.length && !pops.length && !openFrames && !shape.length,
 		minCoverage: Math.min(...interior.map((x) => x.coverage)),
 		meanCoverage: R.meanBy(interior, (x) => x.coverage),
 		frameMs: interior.map((x) => x.buildMs + x.drawMs),
@@ -156,7 +205,7 @@ export const report = (file: string) => {
 		)
 	console.log(
 		[
-			`${units.length} jobs, ${R.keys(pairs).length} pairs, ${units.length - measured.length} errors, ${units.filter((x) => !x.searched).length} with pops unsearched and left out below; steps ${units[0]?.steps}, depth ${units[0]?.depth}, pop ≥ ${POP_PX} px and ink ≥ ${INK_POP}, end fit ≥ ${POP_PX} px or shape ≥ ${INK_SHAPE}, ${R.sumBy(units, (x) => x.seams)} under it dismissed as seams`,
+			`${units.length} jobs, ${R.keys(pairs).length} pairs, ${units.length - measured.length} errors, ${units.filter((x) => !x.searched).length} with pops unsearched and left out below; steps ${units[0]?.steps}, depth ${units[0]?.depth}, pop ≥ ${POP_PX} px and ink ≥ ${WEIGHED.popInk.limit}, end fit ≥ ${POP_PX} px or shape ≥ ${INK_SHAPE}, ${R.sumBy(units, (x) => x.seams)} under it dismissed as seams`,
 			'',
 			'Share of pairs each strategy leaves clean (no excess fold, overlap or tear on any interior frame, no fill left open, no pop), and where it fails',
 			table(
@@ -180,9 +229,9 @@ export const report = (file: string) => {
 					return [
 						key,
 						share((x) => x.clean),
-						share((x) => x.folds > 0),
-						share((x) => x.overlaps > 0),
-						share((x) => x.tears > 0),
+						share((x) => x.weighed.includes('fold')),
+						share((x) => x.weighed.includes('overlap')),
+						share((x) => x.weighed.includes('tear')),
 						share((x) => x.openFrames > 0),
 						share((x) => x.pops.length > 0),
 						median(ok.map((x) => x.minCoverage)).toFixed(2),
