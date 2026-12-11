@@ -186,7 +186,7 @@ export const watch = async (job: BenchJob, out: string) => {
 		const text = [
 			`# ${job.from} → ${job.to}, ${job.strategy}`,
 			'',
-			`- verdict: ${result.clean ? 'clean' : `flagged (cost ${fmt(result.cost, 3)}: ${result.badFrames} bad frames, ${result.openFrames} open, ${result.pops.length} pops, ${result.seams} seams)`}`,
+			`- verdict: ${result.clean ? 'clean' : `flagged (cost ${fmt(result.cost, 3)}: ${result.badFrames} bad frames, ${result.openFrames} open, ${result.pops.length} pops, ${result.seams} seams${result.shape.length ? `, past its shape limit: ${result.shape.join(', ')}` : ''})`}`,
 			`- clip: ${clipPath} (${loop} frames at ${FPS} fps, there and back, ${kb(clipPath)})`,
 			`- sheet: ${sheetPath} (t = ${SHEET_TS.map(labelOf).join(', ')}; ${kb(sheetPath)})`,
 			`- stage ${prepared.size.join('×')}, ${job.steps} steps, view ${job.view.join(',')}, via ${job.via}; prepare ${fmt(prepared.prepareMs, 1)} ms`,

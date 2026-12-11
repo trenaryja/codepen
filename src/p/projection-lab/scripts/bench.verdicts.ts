@@ -3,9 +3,9 @@ import { readFileSync } from 'node:fs'
 import { pairKey, verdictsSchema } from '../Board.status'
 import type { BenchResult } from './bench.measure'
 import { type Summary, summarize } from './bench.report'
-import { SHAPE_MEASURES, excursionOf } from './bench.shape'
+import { SHAPE_MEASURES, type ShapeMeasure, excursionOf } from './bench.shape'
 
-/** The detectors a verdict is scored against, each reading one `summarize` field; an end jump is a pop at t = 0 or 1 */
+/** The detectors a verdict is scored against, each reading one `summarize` field, a shape measure by its limit; an end jump is a pop at t = 0 or 1 */
 const DETECTORS = {
 	'end jump': (x: Summary) => x.pops.some((pop) => pop.where === 'start' || pop.where === 'end'),
 	pop: (x: Summary) => x.pops.some((pop) => pop.where === 'middle' || pop.where === 'inside'),
@@ -13,14 +13,19 @@ const DETECTORS = {
 	overlap: (x: Summary) => x.overlaps > 0,
 	tear: (x: Summary) => x.tears > 0,
 	'open fill': (x: Summary) => x.openFrames > 0,
+	...Object.fromEntries(
+		SHAPE_MEASURES.filter((m) => m.limit !== undefined).map((m) => [m.name, (x: Summary) => x.shape.includes(m.name)]),
+	),
 }
 
-/** The shape measures' excursions, each at its candidate thresholds: they trip on a result that carries the frames and the measure, and nothing reads them to fail a pair yet */
+/** The shape measures' excursions at each candidate threshold but the limit, which `DETECTORS` scores as the detector */
 const SHAPE_DETECTORS = SHAPE_MEASURES.flatMap((measure) =>
-	measure.thresholds.map((threshold) => ({
-		name: `${measure.name} excursion ≥ ${threshold}${measure.relative ? ' of the range top' : ''}`,
-		fires: (x: Summary) => (excursionOf(x.frames, measure)?.excursion ?? 0) >= threshold,
-	})),
+	measure.thresholds
+		.filter((threshold) => threshold !== measure.limit)
+		.map((threshold) => ({
+			name: `${measure.name} excursion ≥ ${threshold}${measure.relative ? ' of the range top' : ''}`,
+			fires: (x: Summary) => (excursionOf(x.frames, measure)?.excursion ?? 0) >= threshold,
+		})),
 )
 
 export const readVerdicts = (file: string) => {
@@ -43,6 +48,12 @@ const glossaryFor = (note: string, vision: string) =>
 		.map((line) => line.slice(2))
 		.join(' / ')
 
+/** A measure's excursion with its t */
+const excursionText = (x: Summary, measure: ShapeMeasure) => {
+	const found = excursionOf(x.frames, measure)
+	return found ? `${found.excursion.toFixed(3)} at t=${found.t.toFixed(3)}` : '·'
+}
+
 const reasonOf = (x: Summary) =>
 	[
 		x.error ? `error: ${x.error}` : '',
@@ -50,6 +61,7 @@ const reasonOf = (x: Summary) =>
 		x.overlaps ? `overlaps +${x.overlaps}` : '',
 		x.tears ? `tears +${x.tears}` : '',
 		x.openFrames ? `${x.openFrames} frames with a fill open` : '',
+		...SHAPE_MEASURES.filter((m) => x.shape.includes(m.name)).map((m) => `${m.name} excursion ${excursionText(x, m)}`),
 		...x.pops.map(
 			(pop) => `pop ${pop.where} t=${pop.t.toFixed(3)} ${pop.px.toFixed(1)} px, ink ${(pop.ink ?? NaN).toFixed(2)}`,
 		),
@@ -58,12 +70,8 @@ const reasonOf = (x: Summary) =>
 		.filter(Boolean)
 		.join('; ')
 
-/** Each shape measure's excursion with its t, as one line */
-const excursionsOf = (x: Summary) =>
-	SHAPE_MEASURES.map((measure) => {
-		const found = excursionOf(x.frames, measure)
-		return `${measure.name} ${found ? `${found.excursion.toFixed(3)} at t=${found.t.toFixed(3)}` : '·'}`
-	}).join(', ')
+/** Each shape measure's excursion, as one line */
+const excursionsOf = (x: Summary) => SHAPE_MEASURES.map((m) => `${m.name} ${excursionText(x, m)}`).join(', ')
 
 const row = (cells: readonly (string | number)[]) => `| ${cells.join(' | ')} |`
 const table = (header: readonly string[], rows: readonly (readonly (string | number)[])[]) =>
@@ -71,7 +79,7 @@ const table = (header: readonly string[], rows: readonly (readonly (string | num
 
 /**
  * Each verdict scored against the bench's check of the pair and strategy it judged, as markdown
- * - clean is `summarize`'s: no excess fold, overlap or tear, no open fill, no pop; a pair with an error or no result is listed apart and left out of the counts
+ * - clean is `summarize`'s: no excess fold, overlap or tear, no open fill, no pop, no shape measure past its limit; a pair with an error or no result is listed apart and left out of the counts
  */
 export const verdictsReport = ({
 	judged,

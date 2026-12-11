@@ -64,23 +64,57 @@ export const spreadOf = (positions: readonly (readonly number[])[]) => {
 	return Math.sqrt(R.meanBy(seen, ([x, y]) => (x - cx) ** 2 + (y - cy) ** 2))
 }
 
+/** An outline's solidity leaving the range its ends span by this much fails a blend: over the 179 verdicts it fails 2 of 11 reds and 0 of 168 greens (0.02 fails 9 greens) */
+export const SOLIDITY_EXCURSION = 0.05
+
+/** The tracked points' spread after the fit leaving the range its ends span by this share of the range's top fails a blend: over the 179 verdicts it fails 1 red and 0 greens (0.1 fails 5 greens) */
+export const SIZE_EXCURSION = 0.25
+
 /**
  * The shape measures a frame carries, each read against the range its two ends span
  * - `relative`: the excursion is a share of the range's top, for px; the others are fractions already
- * - `thresholds`: the candidates the verdicts verb scores; nothing reads them to fail a pair yet
+ * - `thresholds`: the candidates the verdicts verb scores
+ * - `limit`: the excursion that counts against clean; shown share has none, since no threshold tried separated its reds from its greens (0.05 fails 2 reds and 4 greens)
  */
-export const SHAPE_MEASURES = [
-	{ name: 'shown share', pick: (f: ShapeFrame) => f.shown, relative: false, thresholds: [0.02, 0.05, 0.1] },
-	{ name: 'solidity', pick: (f: ShapeFrame) => f.solidity, relative: false, thresholds: [0.02, 0.05, 0.1] },
-	{ name: 'size before fit', pick: (f: ShapeFrame) => f.sizeBefore, relative: true, thresholds: [0.1, 0.25, 0.5] },
-	{ name: 'size after fit', pick: (f: ShapeFrame) => f.sizeAfter, relative: true, thresholds: [0.1, 0.25, 0.5] },
+export const SHAPE_MEASURES: readonly {
+	name: string
+	pick: (f: ShapeFrame) => number | undefined
+	relative: boolean
+	thresholds: readonly number[]
+	limit?: number
+}[] = [
+	{ name: 'shown share', pick: (f) => f.shown, relative: false, thresholds: [0.02, 0.05, 0.1] },
+	{
+		name: 'solidity',
+		pick: (f) => f.solidity,
+		relative: false,
+		thresholds: [0.02, SOLIDITY_EXCURSION, 0.1],
+		limit: SOLIDITY_EXCURSION,
+	},
+	{ name: 'size before fit', pick: (f) => f.sizeBefore, relative: true, thresholds: [0.1, 0.25, 0.5] },
+	{
+		name: 'size after fit',
+		pick: (f) => f.sizeAfter,
+		relative: true,
+		thresholds: [0.1, SIZE_EXCURSION, 0.5],
+		limit: SIZE_EXCURSION,
+	},
 ]
 
-/** How far the interior frames' `measure` leaves the range its two end frames span, and at which t; undefined when an end or every interior frame lacks it */
-export const excursionOf = (frames: readonly ShapeFrame[], measure: (typeof SHAPE_MEASURES)[number]) => {
+export type ShapeMeasure = (typeof SHAPE_MEASURES)[number]
+
+/** The names of the measures whose excursion reaches their limit */
+export const shapeFailures = (frames: readonly ShapeFrame[]) =>
+	SHAPE_MEASURES.filter(
+		(measure) => measure.limit !== undefined && (excursionOf(frames, measure)?.excursion ?? 0) >= measure.limit,
+	).map((measure) => measure.name)
+
+/** How far the interior frames' `measure` leaves the range its two end frames span, and at which t; undefined when an end is missing or NaN, both ends are 0 (nothing to leave), or every interior frame lacks it */
+export const excursionOf = (frames: readonly ShapeFrame[], measure: ShapeMeasure) => {
 	const [first, last] = [frames[0], frames.at(-1)]
 	const [start, end] = [first, last].map((frame) => (frame ? measure.pick(frame) : undefined))
 	if (frames.length < 3 || start === undefined || end === undefined) return
+	if (!Number.isFinite(start) || !Number.isFinite(end) || (start === 0 && end === 0)) return
 	const [lo, hi] = [Math.min(start, end), Math.max(start, end)]
 	let found: { excursion: number; t: number } | undefined
 	for (const frame of frames.slice(1, -1)) {

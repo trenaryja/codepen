@@ -4,6 +4,7 @@ import { type PopPlace, pairKey, strategyLookup } from '../Board.status'
 import { STRATEGY_KEYS } from '../components/GeoMap/GeoMap.interpolate'
 import { PROJECTION_CATALOG, PROJECTION_FAMILIES } from '../components/GeoMap/GeoMap.projections'
 import { type BenchResult, INK_POP, INK_SHAPE, POP_PX, benchResultSchema, canonical, endJumps } from './bench.measure'
+import { shapeFailures } from './bench.shape'
 
 const median = (xs: readonly number[]) => R.sortBy(xs, R.identity())[Math.floor(xs.length / 2)] ?? NaN
 const quantile = (xs: readonly number[], q: number) =>
@@ -12,7 +13,7 @@ const percent = (part: number, whole: number) => `${Math.round((100 * part) / wh
 const table = (header: readonly string[], rows: readonly (readonly (string | number)[])[]) =>
 	[header, header.map(() => '---'), ...rows].map((row) => `| ${row.join(' | ')} |`).join('\n')
 
-/** Interior frames judged against the worse end, so a map that tears or laps by design isn't charged for it; a stroke pop under INK_POP is a seam, and an end's jump no stroke pop found counts as one; unsearched pops count as none, so cost is a floor */
+/** Interior frames judged against the worse end, so a map that tears or laps by design isn't charged for it; a shape measure leaving its ends' range by its limit fails too, a stroke pop under INK_POP is a seam, and an end's jump no stroke pop found counts as one; unsearched pops count as none, so cost is a floor */
 export const summarize = (result: BenchResult) => {
 	const { frames, ends } = result
 	const [first, last] = [frames[0], frames.at(-1)]
@@ -30,6 +31,7 @@ export const summarize = (result: BenchResult) => {
 		.filter((end) => endJumps(end) && seen.every((pop) => pop.where !== end.where))
 	const pops = [...seen, ...missed]
 	const openFrames = frames.filter((frame) => (frame.open ?? 0) > 0).length
+	const shape = shapeFailures(frames)
 	const [folds, overlaps, tears] = [excess('folds'), excess('overlaps'), excess('tears')]
 	const badFrames = interior.filter((frame) =>
 		(['folds', 'overlaps', 'tears'] as const).some(
@@ -47,15 +49,24 @@ export const summarize = (result: BenchResult) => {
 		badFrames,
 		seams: placed.length - seen.length,
 		openFrames,
+		shape,
 		searched: result.pops !== null,
-		clean: result.pops !== null && !result.error && !folds && !overlaps && !tears && !pops.length && !openFrames,
+		clean:
+			result.pops !== null &&
+			!result.error &&
+			!folds &&
+			!overlaps &&
+			!tears &&
+			!pops.length &&
+			!openFrames &&
+			!shape.length,
 		minCoverage: Math.min(...interior.map((x) => x.coverage)),
 		meanCoverage: R.meanBy(interior, (x) => x.coverage),
 		frameMs: interior.map((x) => x.buildMs + x.drawMs),
-		/** Bad frames, frames with a fill left open and pops, the largest pop's px breaking a tie */
+		/** Bad frames, frames with a fill left open, shape measures past their limit and pops, the largest pop's px breaking a tie */
 		cost: result.error
 			? Infinity
-			: badFrames + openFrames + pops.length + Math.max(0, ...pops.map((pop) => pop.px)) / 1000,
+			: badFrames + openFrames + shape.length + pops.length + Math.max(0, ...pops.map((pop) => pop.px)) / 1000,
 		/** √(n·Σ motion²): the px the tracked points travel, grown by any stall or rush, equal to the travel at constant speed */
 		rmsTravel: Math.sqrt(motion.length * R.sumBy(motion, (x) => x * x)),
 	}
