@@ -52,7 +52,7 @@ export const RoleCard = ({
 	onDelete?: () => void
 }) => (
 	<div className='collapse-arrow bg-base-200 collapse mb-2'>
-		<input type='checkbox' />
+		<input type='checkbox' aria-label={role.name} />
 		<div className='collapse-title flex items-center gap-3 pr-10'>
 			<div className='min-w-0 flex-1'>
 				<div className='truncate text-sm leading-tight font-medium'>{role.name}</div>
@@ -109,7 +109,7 @@ export const UserCard = ({
 	children: React.ReactNode
 }) => (
 	<div className='collapse-arrow bg-base-200 collapse mb-2'>
-		<input type='checkbox' />
+		<input type='checkbox' aria-label={fullName(user)} />
 		<div className='collapse-title flex items-center gap-3 pr-10'>
 			<div className='avatar'>
 				<div className={`ring-base-content/10 w-8 rounded-full ring-1 ${user.active ? '' : 'opacity-30 grayscale'}`}>

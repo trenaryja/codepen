@@ -82,7 +82,7 @@ const Root = () => {
 	return (
 		<ThemeProvider>
 			<div className='drawer drawer-end min-h-screen'>
-				<input id='filter-drawer' type='checkbox' className='drawer-toggle' />
+				<input id='filter-drawer' type='checkbox' className='drawer-toggle' aria-label='Filters' />
 
 				<div className='drawer-content'>
 					<main className='grid w-full grid-cols-1 gap-4 p-4 md:h-dvh md:grid-cols-2 md:grid-rows-1 md:overflow-hidden'>
