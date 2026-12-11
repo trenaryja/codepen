@@ -7,6 +7,7 @@ import {
 	type EndFrames,
 	benchJobSchema,
 	benchResultSchema,
+	endFrames,
 	prepareJob,
 	searchPops,
 	surveyJob,
@@ -83,11 +84,11 @@ const settle = (units: readonly Unit[]): void => {
 	settle(units)
 }
 
-/** Every job of a pair, drawing each end once per cut and turn, its pops searched as `settle` needs them */
+/** Every job of a pair, drawing the end a turn rests in once for all its cuts, its pops searched as `settle` needs them */
 export const measurePair = (pair: PairJob) => {
 	const started = performance.now()
-	// Held by this run alone, so the ends are drawn once per cut and turn and gone with the pair
-	const ends: EndFrames = new Map()
+	// Held by this run alone, so the shared ends are drawn once and gone with the pair
+	const ends = endFrames()
 	const units = jobsOf(pair).map((job) => survey(job, ends))
 	settle(units)
 	return { ...pair, ms: performance.now() - started, results: units.map((x) => x.result) }

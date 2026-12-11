@@ -185,12 +185,13 @@ type Sampled = Framed & { samples: Samples }
 
 /**
  * The ends' frames a pair's jobs have drawn, held by whoever runs the pair
- * - an end's frame is the same for every strategy with the same turn and cut, except that `edge` draws its own; a job reads the one a sibling of its cut and turn drew
+ * - `hits`: the draws a job saved by reading the frame a sibling drew
  */
-export type EndFrames = Map<string, Sampled>
+export type EndFrames = { frames: Map<string, Sampled>; hits: number }
+export const endFrames = (): EndFrames => ({ frames: new Map(), hits: 0 })
 
-/** A job's strategy prepared on its pair, drawing any t as a frame on the job's stage; `ends` shared across a pair's jobs draws each end once per cut and turn */
-export const prepareJob = (job: BenchJob, ends: EndFrames = new Map()) => {
+/** A job's strategy prepared on its pair, drawing any t as a frame on the job's stage; `ends` shared across a pair's jobs draws the end a turn rests in once for all their cuts */
+export const prepareJob = (job: BenchJob, ends: EndFrames = endFrames()) => {
 	const draw = strategyOf(job.strategy).prepare(pairOf(job.from, job.to, job.via))
 	// The hold reads on first draw, each of Via's legs on its own; the same draws again cost only their builds
 	const timedDraws = () => {
@@ -219,15 +220,21 @@ export const prepareJob = (job: BenchJob, ends: EndFrames = new Map()) => {
 		const frame = drawAt(t)
 		return { ...frame, samples: sampleDrawing(frame.drawing, size) }
 	}
-	// The two ends are drawn by the end check, the grid and the pop search alike: once each per cut and turn, held in `ends`
+	// A turn's rest, the end it holds the globe in (Turn first's start, Turn last's target), is drawn by no cut: its blend notes `turning`, and every cut of that turn draws it alike
+	// Every other end's frame is its cut's own, though a cut's ends may match another's: nothing here proves it, so each draws its own
 	const { cut, turn } = strategyOf(job.strategy)
+	const endKeys = new Map<number, string>()
 	const sampledAt = (t: number): Sampled => {
 		if (t !== 0 && t !== 1) return sampling(t)
-		const key = `${cut} ${turn} ${t}`
-		const held = ends.get(key)
-		if (held) return held
+		const key = endKeys.get(t) ?? `${draw(t, job.view).notes.includes('turning') ? 'rest' : cut} ${turn} ${t}`
+		endKeys.set(t, key)
+		const held = ends.frames.get(key)
+		if (held) {
+			ends.hits++
+			return held
+		}
 		const drawn = sampling(t)
-		ends.set(key, drawn)
+		ends.frames.set(key, drawn)
 		return drawn
 	}
 	const frameAt = (t: number) => (t === 0 || t === 1 ? sampledAt(t) : drawAt(t))

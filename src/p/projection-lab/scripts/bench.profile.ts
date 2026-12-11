@@ -1,6 +1,6 @@
 import * as R from 'https://esm.sh/remeda'
 import { diagnoseProjection } from '../components/GeoMap/GeoMap.diagnose'
-import { type EndFrames, prepareJob, searchPops, surveyJob } from './bench.measure'
+import { type EndFrames, endFrames, prepareJob, searchPops, surveyJob } from './bench.measure'
 import { type PairJob, jobsOf } from './bench.pair'
 
 /** The check's stages in the order a job meets them */
@@ -71,11 +71,13 @@ export const profile = (pairs: readonly PairJob[], startMs: number) => {
 	const lines: string[] = []
 	let skipped = 0
 	let jobs = 0
+	let hits = 0
 	for (const pair of pairs) {
-		// As `measurePair` holds them: each end drawn once per cut and turn over the pair's jobs
-		const ends: EndFrames = new Map()
+		// As `measurePair` holds them: the end a turn rests in drawn once over the pair's jobs
+		const ends = endFrames()
 		const each = jobsOf(pair).map((job) => profileJob(job, ends))
 		const sums = perStage((name) => R.sumBy(each, (x) => x.stages[name]))
+		hits += ends.hits
 		skipped += each.filter((x) => x.skipped).length
 		jobs += each.length
 		for (const [name] of STAGES) total[name] += sums[name]
@@ -83,7 +85,7 @@ export const profile = (pairs: readonly PairJob[], startMs: number) => {
 	}
 	const all = section(
 		'All pairs',
-		`${pairs.length} pairs, ${jobs} jobs (${skipped} skipped their grid on an end jump)`,
+		`${pairs.length} pairs, ${jobs} jobs (${skipped} skipped their grid on an end jump), ${hits} end draws shared between jobs`,
 		total,
 		startMs,
 	)
