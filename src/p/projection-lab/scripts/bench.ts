@@ -6,6 +6,7 @@
  * - `… watch --from <name> --to <name> --strategy <key> --out <dir>` renders one blend to a looping WebP, a contact sheet PNG and a per-frame table of the metrics, for an agent to judge from the table and open the sheet only on a flagged frame
  * - `… profile --pair "<from>|<to>" [--pair …] [--strategies a,b]` prints, per pair and over all, each stage of the check's wall time and share of the total, and the process start, as markdown; every flag of `run` that picks jobs applies, and with `--strategies raw,contour,own,both --steps 16 --depth 10` six pairs take about 90 s on the Mac
  * - `… sample [--sample classes, default 4] [--out <file>] [--against <file>] [--jobs n]` runs every strategy on the first few trait classes, one pair each (clip kind, limited or not, aspects equal or not, read from each `ProjectionEntry`) locally at niced workers, prints a pass/fail table, and with `--against` a diff against a run `--out` saved earlier
+ * - `… verdicts --out <file> [--verdicts <file>] [--hosts …]` runs each pair and strategy the verdicts file judges (default the main checkout's `verdicts.local.json`) through the full check, resumable on `--out` like `run` and on the Mac alone unless `--hosts` names more, and prints how green and red fall against clean and not clean, each disagreement with its reason, and per detector the reds it catches and greens it wrongly fails
  * - `… worker [--jobs n]` reads pair jobs as JSON lines on stdin and writes each pair's results as one line on stdout; `run` starts one per host
  */
 import * as R from 'https://esm.sh/remeda'
@@ -23,6 +24,7 @@ import { type PairJob, failedPair, jobsOf, measurePair, pairJobSchema, pairResul
 import { profile } from './bench.profile'
 import { report, summarize } from './bench.report'
 import { type SavedSample, samplePairs, sampleReport, savedOf, savedSampleSchema } from './bench.sample'
+import { type Judged, readVerdicts, verdictsReport } from './bench.verdicts'
 import { watch } from './bench.watch'
 
 /** The process's time before any verb runs, module loading included */
@@ -87,6 +89,8 @@ const { positionals, values } = parseArgs({
 		jobs: { type: 'string' },
 		/** `sample`'s earlier run to diff against */
 		against: { type: 'string' },
+		/** `verdicts`' file */
+		verdicts: { type: 'string' },
 		board: { type: 'boolean' },
 	},
 })
@@ -217,13 +221,14 @@ const deploy = async (name: Remote) => {
 	await sh(remote.ssh(`cd ${remote.dir} && bun install --frozen-lockfile --production --ignore-scripts`))
 }
 
-const run = async () => {
+const run = async (all = jobsFromFlags(), defaultHosts?: string) => {
 	const out =
 		values.out ??
 		(process.stdin.isTTY ? prompt('Results file (JSON lines; an existing one resumes):') : null) ??
 		refuse('--out <file> is required: results append there as JSON lines, and rerunning on it resumes')
 	const named =
 		values.hosts ??
+		defaultHosts ??
 		R.keys(REMOTES)
 			.filter((name) => !REMOTES[name].onlyWhenNamed)
 			.join(',')
@@ -248,7 +253,6 @@ const run = async () => {
 		boardAt = performance.now()
 		console.error(`board: ${writeBoard(summaries.values().toArray())}`)
 	}
-	const all = jobsFromFlags()
 	const queue = all.filter((pair) => jobsOf(pair).some((job) => !done.has(jobKey(job))))
 	console.error(
 		`${queue.length} of ${all.length} pairs to run on ${hosts.map((x) => `${x.name} ×${x.jobs}`).join(', ')}`,
@@ -304,6 +308,38 @@ const run = async () => {
 	)
 	board(true)
 	if (queue.length) refuse(`${queue.length} pairs unfinished; rerun to resume them`)
+}
+
+/** The verdicts file in the main checkout, which a worktree reads by this path since the file is gitignored */
+const mainVerdicts = () => {
+	const common = Bun.spawnSync(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: ROOT })
+	return join(common.stdout.toString().trim(), '..', 'src/p/projection-lab/verdicts.local.json')
+}
+
+const judging = async () => {
+	const file = values.verdicts ?? mainVerdicts()
+	if (!existsSync(file)) refuse(`--verdicts ${file} does not exist: pass the verdicts file the pen saved`)
+	const out =
+		values.out ?? refuse('--out <file> is required: results append there as JSON lines, and rerunning on it resumes')
+	const judged = readVerdicts(file)
+	if (!judged.length) refuse(`--verdicts ${file} holds no verdicts: judge some pairs in the pen first`)
+	const { names, pairJob } = optionsFromFlags()
+	const stale = judged.find((x) => [x.from, x.to].some((name) => !names.includes(name)))
+	if (stale) refuse(`--verdicts ${file}: verdict "${stale.key}" names a projection not in the catalog`)
+	const pairs = judged.map((verdict): PairJob => ({ ...pairJob(verdict), strategies: [verdict.strategy] }))
+	const started = performance.now()
+	await run(pairs, 'justin-mac')
+	const keyOf = (verdict: Judged) => jobKey({ ...pairJob(verdict), strategy: verdict.strategy })
+	const results = new Map(readResults(out).map((result) => [jobKey(result), result] as const))
+	console.log(
+		verdictsReport({
+			judged,
+			results,
+			keyOf,
+			wall: { ms: performance.now() - started, cpuMs: R.sumBy(results.values().toArray(), (x) => x.ms) },
+			vision: readFileSync(join(ROOT, 'src/p/projection-lab/vision.md'), 'utf8'),
+		}),
+	)
 }
 
 const work = async () => {
@@ -446,6 +482,7 @@ if (verb === 'run') await run()
 else if (verb === 'worker') await work()
 else if (verb === 'watch') await watching()
 else if (verb === 'sample') await sampling()
+else if (verb === 'verdicts') await judging()
 else if (verb === 'profile') {
 	if (!values.pair?.length) refuse('--pair "<from>|<to>" is required, once per pair')
 	console.log(profile(jobsFromFlags(), STARTED_MS))
@@ -460,4 +497,4 @@ else if (verb === 'board') {
 			.map((result) => [jobKey(result), compact(summarize(result))] as const),
 	)
 	console.log(writeBoard(latest.values().toArray()))
-} else refuse(`One of: run, worker, report, board, watch, profile, sample (got ${verb ?? 'nothing'})`)
+} else refuse(`One of: run, worker, report, board, watch, profile, sample, verdicts (got ${verb ?? 'nothing'})`)
