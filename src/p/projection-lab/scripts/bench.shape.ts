@@ -1,8 +1,16 @@
 import * as R from 'https://esm.sh/remeda'
 import type { ProjectedRun } from '../components/GeoMap/GeoMap.draw'
 
-/** What a grid frame records of its shape: the share of the sphere drawn, its outline's solidity, and the tracked points' spread before and after the stage fit */
-export type ShapeFrame = { t: number; shown?: number; solidity?: number; sizeBefore?: number; sizeAfter?: number }
+/** What a grid frame records of its shape: the share of the sphere drawn, its outline's solidity, the tracked points' spread before and after the stage fit, the share of the sphere's filled area the land fills, and the largest landmass's share of the land */
+export type ShapeFrame = {
+	t: number
+	shown?: number
+	solidity?: number
+	sizeBefore?: number
+	sizeAfter?: number
+	landShare?: number
+	topShare?: number
+}
 
 type Xy = readonly [number, number]
 
@@ -54,6 +62,16 @@ export const solidityOf = (outline: readonly ProjectedRun[]) => {
 		: undefined
 }
 
+/**
+ * The largest land run's share of the land runs' summed areas, each run one landmass's outline as the clip leaves it; undefined when no land is drawn
+ * - one fill inflating over the rest reads high
+ */
+export const topShareOf = (land: readonly ProjectedRun[]) => {
+	const areas = land.map((run) => Math.abs(twiceArea(finitePoints(run))) / 2)
+	const total = R.sum(areas)
+	return total > 0 ? Math.max(...areas) / total : undefined
+}
+
 /** Root-mean-square distance in px of the finite `positions` from their centroid: how large the map's tracked points spread; undefined under two points */
 export const spreadOf = (positions: readonly (readonly number[])[]) => {
 	const seen = positions
@@ -71,10 +89,18 @@ export const SOLIDITY_EXCURSION = 0.05
 export const SIZE_EXCURSION = 0.25
 
 /**
+ * The land's share of the sphere's filled pixels leaving the range its ends span by this share of the range's top fails a blend
+ * - scored over the 179 verdicts (11 reds, 168 greens), reds caught / greens wrongly failed: 0.1: 6/11, 7/168; this 0.25: 6/11, 3/168; 0.5: 5/11, 3/168; 0.75: 3/11, 3/168
+ * - the 3 greens are Ginzburg IX and Wagner IV → Interrupted sinusoidal and Ginzburg IX → Interrupted Mollweide hemispheres (Both before), whose land share reads 1.0 mid-blend (Ginzburg IX → Interrupted sinusoidal, 0.9999 at t = 0.8, against 0.31 and 0.29 at its ends); each already fails on its 0.26-ink pops, so no green that passed the other detectors fails (0.1 fails 4 more: its greens' excursions reach 0.161, the reds' lowest caught is 0.285)
+ * - of the five reds the landshare row named it catches Eckert III and Natural Earth → Conic conformal (Via, excursion 0.68 and 0.76), Hammer → Conic conformal (Both, 0.96) and Stereographic → Azimuthal equidistant (Cap, 0.56); Mercator → Van der Grinten IV (Via) stays clean at every threshold
+ */
+export const LAND_SHARE_EXCURSION = 0.25
+
+/**
  * The shape measures a frame carries, each read against the range its two ends span
- * - `relative`: the excursion is a share of the range's top, for px; the others are fractions already
+ * - `relative`: the excursion is a share of the range's top, for px and for a share that sits near 0.2 at both ends; the others are fractions already
  * - `thresholds`: the candidates the verdicts verb scores
- * - `limit`: the excursion that counts against clean; shown share has none, since no threshold tried separated its reds from its greens (0.05 fails 2 reds and 4 greens)
+ * - `limit`: the excursion that counts against clean; shown share has none, since no threshold tried separated its reds from its greens (0.05 fails 2 reds and 4 greens), nor has top landmass share, the largest run's share of the land's area (0.05: 4/11 reds, 22/168 greens; 0.1: 2/11, 11/168; 0.2: 1/11, 0/168, the red one already caught; 0.3: 0/11, 0/168), which Mercator → Van der Grinten IV (Via) moves 0.095 and Natural Earth → Conic conformal (Via) 0.077
  */
 export const SHAPE_MEASURES: readonly {
 	name: string
@@ -90,6 +116,19 @@ export const SHAPE_MEASURES: readonly {
 		relative: false,
 		thresholds: [0.02, SOLIDITY_EXCURSION, 0.1],
 		limit: SOLIDITY_EXCURSION,
+	},
+	{
+		name: 'land share',
+		pick: (f) => f.landShare,
+		relative: true,
+		thresholds: [0.1, LAND_SHARE_EXCURSION, 0.5, 0.75],
+		limit: LAND_SHARE_EXCURSION,
+	},
+	{
+		name: 'top landmass share',
+		pick: (f) => f.topShare,
+		relative: false,
+		thresholds: [0.05, 0.1, 0.2, 0.3],
 	},
 	{ name: 'size before fit', pick: (f) => f.sizeBefore, relative: true, thresholds: [0.1, 0.25, 0.5] },
 	{

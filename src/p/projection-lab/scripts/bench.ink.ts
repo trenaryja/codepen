@@ -120,6 +120,28 @@ const strokeCoverage = (runs: readonly Run[], width: number, size: Size) => {
 	return raster.coverage()
 }
 
+/**
+ * The share of the sphere's filled pixels that the land fills over them, overlaps counting once; undefined when the sphere fills none
+ * - read from the winding as the pen fills it, and only over the sphere: a ring's own area reads a self-crossing ring as more than it fills, and land drawn past a notched outline would read a map more than all land (Ginzburg IX → Interrupted sinusoidal, Both before, 1.08 at t = 0.8)
+ */
+export const landShareOf = (drawing: Record<'sphere' | 'land', readonly Run[]>, size: Size) => {
+	const filled = (runs: readonly Run[]) =>
+		coverageOf(
+			runs.map((x) => x.points),
+			size,
+		)
+	const [sphere, land] = [filled(drawing.sphere), filled(drawing.land)]
+	let [over, under] = [0, 0]
+	for (let row = 0; row < size[1]; row++)
+		for (let column = 0; column < size[0]; column++) {
+			const at = row * sphere.stride + column
+			const base = sphere.shares[at] ?? 0
+			over += Math.min(base, land.shares[at] ?? 0)
+			under += base
+		}
+	return under > 0 ? over / under : undefined
+}
+
 /** Share of the text color base-200 mixes in, against the page */
 const BASE = 0.05
 const over = (under: number, color: number, alpha: number) => under * (1 - alpha) + color * alpha

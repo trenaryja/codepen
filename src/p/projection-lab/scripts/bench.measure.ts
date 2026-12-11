@@ -7,8 +7,8 @@ import type { ProjectedRun } from '../components/GeoMap/GeoMap.draw'
 import { STRATEGY_KEYS, strategyOf } from '../components/GeoMap/GeoMap.interpolate'
 import { HEIGHT, LAYERS, WIDTH, drawOnStage, pairOf } from '../stage'
 import { DEGREES } from '../utils/rotation.utils'
-import { changedRegion, inkChange, inkOf } from './bench.ink'
-import { solidityOf, spreadOf } from './bench.shape'
+import { changedRegion, inkChange, inkOf, landShareOf } from './bench.ink'
+import { solidityOf, spreadOf, topShareOf } from './bench.shape'
 import { FAR_PX, type Samples, hausdorff, nearest, sampleDrawing } from './bench.strokes'
 
 /**
@@ -87,6 +87,9 @@ const frameSchema = z.object({
 	solidity: z.number().optional(),
 	sizeBefore: z.number().optional(),
 	sizeAfter: z.number().optional(),
+	/** The share of the sphere's filled pixels the land fills, and the largest landmass's share of the land runs' summed area; absent from runs before them, and where nothing finite is drawn */
+	landShare: z.number().optional(),
+	topShare: z.number().optional(),
 })
 const popSchema = z.object({
 	t: z.number(),
@@ -359,6 +362,8 @@ export const surveyJob = (
 			coverage: diagnosis.coverage,
 			shown: diagnosis.shown,
 			solidity: solidityOf(frame.drawing.sphere),
+			landShare: landShareOf(frame.drawing, size),
+			topShare: topShareOf(frame.drawing.land),
 			sizeAfter,
 			sizeBefore: sizeAfter === undefined ? undefined : sizeAfter / frame.zoom,
 			buildMs: frame.buildMs,
