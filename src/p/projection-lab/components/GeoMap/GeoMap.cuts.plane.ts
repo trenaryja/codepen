@@ -1,0 +1,268 @@
+import {
+	type GeoProjection,
+	type GeoRawProjection,
+	geoClipAntimeridian,
+	geoClipCircle,
+	geoDistance,
+	geoProjection,
+} from 'https://esm.sh/d3-geo'
+import * as R from 'https://esm.sh/remeda'
+import { DEGREES, type RotationAngles } from '../../utils/rotation.utils'
+import { type Clip, moving, polygonClip, spanned, within } from './GeoMap.clip'
+import {
+	type Aimed,
+	type Frame,
+	SLIT_DOMAIN,
+	clearOfSlit,
+	frameSlit,
+	regionClip,
+	restClip,
+	rimRadius,
+	ringBetween,
+} from './GeoMap.ends'
+import { CONTOUR_LATITUDES, FAR, capRadius, contourReaches } from './GeoMap.folds'
+import { holdOf } from './GeoMap.hold'
+import type { ProjectionEntry } from './GeoMap.projections'
+
+export type ProjectionPair = { from: ProjectionEntry; to: ProjectionEntry; via: ProjectionEntry }
+export type ProjectionBlend = { projection: GeoProjection; notes: string[] }
+/** Draws any t in any view, the pair's clip edges read over t once, on first draw */
+export type PreparedBlend = ((t: number, view: RotationAngles) => ProjectionBlend) & {
+	/** Reads the clip edges ahead of the first draw until `deadline`, a `performance.now()`: those drawing `t` needs, every one when not given; true once they are in */
+	readUntil: (deadline: number, t?: number) => boolean
+}
+/** Each frame's ends and aspect at `t` */
+export type FrameAt = (from: ProjectionEntry, to: ProjectionEntry, t: number, view: RotationAngles) => Frame
+/** How a cut prepares a pair, on the frames `frameAt` gives */
+export type Prepare = (pair: ProjectionPair, frameAt: FrameAt) => PreparedBlend
+
+export const lerpRaw = (from: GeoRawProjection, to: GeoRawProjection, t: number): GeoRawProjection => {
+	if (t === 0) return from
+	if (t === 1) return to
+	return (longitude, latitude) => {
+		const [x0, y0] = from(longitude, latitude)
+		const [x1, y1] = to(longitude, latitude)
+		return [x0 + t * (x1 - x0), y0 + t * (y1 - y0)]
+	}
+}
+
+/** A frame's clip edges, radians, as its fold search finds them, and the frame drawn from them */
+export type Shape = {
+	/** Each edge read on demand, so a hold bisecting toward one edge's jump reads only that edge */
+	edges: (frame: Frame, blend: GeoRawProjection) => readonly (() => number)[]
+	draw: (frame: Frame, blend: GeoRawProjection, edges: readonly number[]) => ProjectionBlend
+}
+
+const readEdges = (edges: readonly (() => number)[]) => edges.map((edge) => edge())
+
+/** The region cutting every longitude past `reach`, at any latitude */
+export const lune = ([reach = FAR]: readonly number[], slit: number) => ({
+	notes: [`reach ±${(reach * DEGREES).toFixed(1)}°`],
+	region: [ringBetween(...R.times(2, () => CONTOUR_LATITUDES.map(() => clearOfSlit(reach, slit))))],
+})
+
+/**
+ * The lune with its edge at `reaches`, west then east per contour latitude, so one bad latitude doesn't crop them all
+ * - the region alone bounds the blend: a raw clamp to the reach, linear between contour latitudes, strayed 0.1° off the region's great-circle edge and threw a point across Cubic's cut (Ginzburg IX → Cubic, a 351 px stray line)
+ */
+export const contour = (reaches: readonly number[], slit: number) => {
+	const [west, east] = [reaches.slice(0, CONTOUR_LATITUDES.length), reaches.slice(CONTOUR_LATITUDES.length)]
+	const all = reaches.map((reach) => reach * DEGREES)
+	return {
+		notes: [`reach ${Math.min(...all).toFixed(0)}°–${Math.max(...all).toFixed(0)}°`],
+		/** The fold-free region, inside the frame's own slit */
+		region: [ringBetween(...R.map([west, east] as const, (reach) => reach.map((edge) => clearOfSlit(edge, slit))))],
+	}
+}
+
+// Radians, unlike clipAngle
+export const cap = ([radius = FAR]: readonly number[]) => ({
+	clip: geoClipCircle(radius),
+	notes: [`cap ${(radius * DEGREES).toFixed(1)}°`],
+})
+
+export const project = (raw: GeoRawProjection, rotate: RotationAngles, clip: Clip) => {
+	const projection = geoProjection(raw).rotate(rotate)
+	return projection.preclip(spanned(clip, raw, projection))
+}
+
+/** A frame between the ends, each point first moved off both ends' cuts and rims as each end's rest clip moves it, so a line along one keeps its side up to the end */
+export const projectBlend = (raw: GeoRawProjection, { rotate, from, to }: Frame, clip: Clip) =>
+	project(raw, rotate, moving(clip, ...from.offCuts, ...to.offCuts))
+
+/** Each circle end's rim, as radii round the frame's center: off an end's own center only by an aspect offset that is zero at that end */
+export const rimRadii = ({ from, to, t }: Frame) =>
+	R.filter([rimRadius(from.entry.cut, t), rimRadius(to.entry.cut, 1 - t)], R.isDefined)
+
+/**
+ * Whether `reaches` cut short of the frame's own slit `slit` wide; a region that doesn't still rounds each pole and slits the antimeridian, so it clips as an end alone does instead
+ * - uncut, Own's region jumped 208 ends ink 0.2 at their pole lines (Natural Earth, Aitoff, Van der Grinten)
+ * - and Both's refit Cox 5% at its end: Cox draws its north pole as its triangle's tip, where the 1e-5 rad round showed as a notch (Ginzburg IX → Cox)
+ */
+export const cutsShort = (reaches: readonly number[], slit: number) =>
+	reaches.some((edge) => clearOfSlit(edge, slit) < clearOfSlit(FAR, slit))
+
+/** The end Own cuts clips on: one with seams over one cut at the antimeridian, the target's on a tie; none when both ends have a rim alone */
+const cutterOf = ({ from, to }: Frame) =>
+	R.sortBy(
+		[to, from].filter(({ entry: { cut } }) => cut.seams !== undefined || cut.rim === undefined),
+		(end) => !end.entry.cut.seams,
+	)[0]
+
+/** Contour's fold-free region cut down to one end's own clip, as one polygon clip; a cap when both ends are circles */
+export const ownCuts: Shape = {
+	edges: (frame, blend) => (cutterOf(frame) ? contourReaches(blend) : capRadius(blend, rimRadii(frame))),
+	draw: (frame, blend, edges) => {
+		const cutter = cutterOf(frame)
+		if (!cutter) {
+			const capped = cap(edges)
+			return { projection: projectBlend(blend, frame, capped.clip), notes: ['both ends circles', ...capped.notes] }
+		}
+		const slit = frameSlit(frame)
+		const contoured = contour(edges, slit)
+		const region = cutsShort(edges, slit) ? within(contoured.region, cutter.clip) : []
+		return {
+			projection: projectBlend(blend, frame, region.length ? regionClip(region, slit) : cutter.clip),
+			notes: [`cut on ${cutter.entry.name}'s seams`, ...contoured.notes],
+		}
+	},
+}
+
+const cuttersOf = ({ from, to }: Frame) => [from, to].filter((end) => end.domain)
+
+/**
+ * Longitude with the band 3 slits wide inside the clamp stretched 2x, so the clamp lands on ±π
+ * - the fixed slit, not the frame's: narrowed with it, Ginzburg IX's seam reached Azimuthal equidistant's raw near its antipode, a 0.6 px slide along its rim, ink 0.024
+ */
+const glued = (longitude: number) => {
+	const snap = 1.5 * (Math.PI - clearOfSlit(Math.PI))
+	const inner = Math.PI - 2 * snap
+	const size = Math.abs(longitude)
+	return size <= inner ? longitude : Math.sign(longitude) * Math.min(inner + 2 * (size - inner), Math.PI)
+}
+
+/** A rimmed end's raw with the frame's slit glued shut; any other keeps it, its seam already there */
+const slitClosed = (end: Aimed): GeoRawProjection =>
+	end.entry.cut.rim === undefined ? end.raw : (longitude, latitude) => end.raw(glued(longitude), latitude)
+
+/** Contour's fold-free region cut down to both ends' domains and circle ends' rims, as one polygon clip */
+export const bothCuts: Shape = {
+	edges: (frame, blend) => {
+		const cutters = cuttersOf(frame)
+		if (!cutters.length) return ownCuts.edges(frame, blend)
+		// Each rim too: reaching past Satellite's, which no fold marks, Ginzburg IX → Satellite jumped at Satellite's end, ink 0.084
+		const rims = (
+			[
+				[frame.from, frame.t],
+				[frame.to, 1 - frame.t],
+			] as const
+		).flatMap(([end, away]) => {
+			const radius = rimRadius(end.entry.cut, away)
+			return radius === undefined ? [] : { center: end.center, radius }
+		})
+		return contourReaches(
+			blend,
+			(longitude, latitude) =>
+				cutters.every((end) => end.keeps?.(longitude, latitude) ?? true) &&
+				rims.every(({ center, radius }) => geoDistance([longitude * DEGREES, latitude * DEGREES], center) < radius),
+		)
+	},
+	draw: (frame, blend, edges) => {
+		const cutters = cuttersOf(frame)
+		// Without a cutter the cap holds the rims, and no slit opens for them to show
+		if (!cutters.length) return ownCuts.draw(frame, blend, edges)
+		const widestRim = Math.PI - 2.25 * (Math.PI - clearOfSlit(Math.PI))
+		const rimmed = (
+			[
+				[frame.from, frame.t],
+				[frame.to, 1 - frame.t],
+			] as const
+		).flatMap(([end, away]) => (end.entry.cut.rim === undefined ? [] : { end, own: rimRadius(end.entry.cut, away) }))
+		const rims = rimmed.flatMap(({ end, own }) =>
+			own !== undefined && own <= widestRim ? [end.aim(geoClipCircle(own))] : [],
+		)
+		const caps = rimmed.flatMap(({ end, own }) =>
+			own !== undefined && own <= widestRim ? [] : [end.aim(geoClipCircle(widestRim))],
+		)
+		const slit = frameSlit(frame)
+		const contoured = contour(edges, slit)
+		// The region already keeps inside the frame's own slit; cutting it there again only costs vertices
+		const domains = cutters.flatMap(({ domain }) => (!domain || domain === SLIT_DOMAIN ? [] : [domain]))
+		// One clip per distinct domain: cut twice along the same edges, Butterfly -> Collignon polyhedral kept slivers on arm64, 1% of its map
+		const region = [...R.uniqueWith(domains, R.isDeepEqual).map(polygonClip), ...caps].reduce(
+			(kept, clip) => within(kept, clip),
+			contoured.region,
+		)
+		if (!region.length) return ownCuts.draw(frame, blend, readEdges(ownCuts.edges(frame, blend)))
+		const cut = domains.length || caps.length || cutsShort(edges, slit) ? regionClip(region, slit) : geoClipAntimeridian
+		const chained: Clip = (sink) => [...rims, cut].reduceRight((stream, clip) => clip(stream), sink)
+		return {
+			projection: projectBlend(lerpRaw(slitClosed(frame.from), slitClosed(frame.to), frame.t), frame, chained),
+			notes: [`cut on ${cutters.map((end) => end.entry.name).join(' and ')}`, ...contoured.notes],
+		}
+	},
+}
+
+/** `shape` blends the frame's ends; each end draws as it does alone, but for a line along its cut, held to the side blends draw it on */
+export const interpolate = (
+	frame: Frame,
+	t: number,
+	shape: (blend: GeoRawProjection) => ProjectionBlend,
+): ProjectionBlend => {
+	if (t === 0)
+		return { projection: project(frame.from.raw, frame.rotate, frame.from.aim(restClip(frame.from.entry))), notes: [] }
+	if (t === 1)
+		return { projection: project(frame.to.raw, frame.rotate, frame.to.aim(restClip(frame.to.entry))), notes: [] }
+	return shape(lerpRaw(frame.from.raw, frame.to.raw, t))
+}
+
+const NO_VIEW: RotationAngles = [0, 0, 0]
+
+/** `shape` drawn on `frameAt`'s frames, its edges held over t */
+export const heldOn = (frameAt: (t: number, view: RotationAngles) => Frame, shape: Shape): PreparedBlend => {
+	const { hold, readUntil } = holdOf((t) => {
+		const frame = frameAt(t, NO_VIEW)
+		return shape.edges(frame, lerpRaw(frame.from.raw, frame.to.raw, frame.t))
+	})
+	const draw = (t: number, view: RotationAngles) => {
+		const frame = frameAt(t, view)
+		return interpolate(frame, t, (blend) => shape.draw(frame, blend, hold(t, readEdges(shape.edges(frame, blend)))))
+	}
+	// Each end draws at rest under its own clip, never the hold
+	return Object.assign(draw, { readUntil: (deadline: number, t?: number) => t === 0 || t === 1 || readUntil(deadline) })
+}
+
+/** A cut drawing `shape` on its frames */
+export const shaped =
+	(shape: Shape): Prepare =>
+	({ from, to }, frameAt) =>
+		heldOn((t, view) => frameAt(from, to, t, view), shape)
+
+/** The blend clipped to `cut`'s fold-free region */
+export const clippedTo = (edges: (blend: GeoRawProjection) => readonly (() => number)[], cut: typeof lune): Shape => ({
+	edges: (_frame, blend) => edges(blend),
+	draw: (frame, blend, reaches) => {
+		const slit = frameSlit(frame)
+		const { notes, region } = cut(reaches, slit)
+		return {
+			projection: projectBlend(blend, frame, cutsShort(reaches, slit) ? regionClip(region, slit) : geoClipAntimeridian),
+			notes,
+		}
+	},
+})
+
+/** Lerps the frame's raws, each end first as `held` holds it, point by point and cuts at the antimeridian between the ends */
+export const lerped =
+	(held = (end: Aimed) => end): Prepare =>
+	({ from, to }, frameAt) =>
+		Object.assign(
+			(t: number, view: RotationAngles) => {
+				const placed = frameAt(from, to, t, view)
+				const frame = { ...placed, from: held(placed.from), to: held(placed.to) }
+				return interpolate(frame, t, (blend) => ({
+					projection: projectBlend(blend, frame, geoClipAntimeridian),
+					notes: [],
+				}))
+			},
+			{ readUntil: () => true },
+		)
