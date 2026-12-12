@@ -7,7 +7,7 @@ import {
 } from 'https://esm.sh/d3-geo'
 import * as R from 'https://esm.sh/remeda'
 import { DEGREES, type RotationAngles } from '../../utils/rotation.utils'
-import { CLIP_EPSILON, type Clip, moving, polygonClip, spanned, within } from './GeoMap.clip'
+import { type Clip, moving, polygonClip, spanned, within } from './GeoMap.clip'
 import {
 	type Aimed,
 	type Frame,
@@ -19,11 +19,12 @@ import {
 	restClip,
 	rimRadius,
 	ringBetween,
+	thinned,
 } from './GeoMap.ends'
 import { CONTOUR_LATITUDES, FAR, FOLD_STEP, capRadius, contourReaches } from './GeoMap.folds'
 import { holdOf } from './GeoMap.hold'
 import type { ProjectionEntry } from './GeoMap.projections'
-import { type Point, type Ring, cartesian, cross, dot } from './GeoMap.utils'
+import type { Ring } from './GeoMap.utils'
 
 export type ProjectionPair = { from: ProjectionEntry; to: ProjectionEntry; via: ProjectionEntry }
 export type ProjectionBlend = { projection: GeoProjection; notes: string[] }
@@ -152,14 +153,18 @@ const rimsOf = (frame: Frame, rimMargin?: number) => {
 		)
 }
 
+/** Whether a seamed `cutter`'s own clip cuts the frame: while the cutter outweighs the other end, and an end is limited */
+const seamClips = ({ from, to, t }: Frame, cutter: Aimed) =>
+	(cutter === from ? t : 1 - t) < 0.5 && [from, to].some(({ keeps }) => keeps)
+
 /**
  * `region` cut down to a seamed end's own clip, each limited or seamed end's domain and each whole rim, as one polygon clip, and whether the seam or a domain cut it
- * - a seamed end's clip as well as its domain: by its domain alone, Airocean's end jumped 77.87 px (Armadillo → Airocean, Lune and Contour)
+ * - a seamed end's clip as well as its domain while it outweighs the other end and one is limited (`seamClips`): by its domain alone, Airocean's end jumped 77.87 px (Armadillo → Airocean, Lune and Contour); past the half, or with no limited end, the domain alone, its seams closing as the end's weight does, since the clip's full width cut the other end's picture from t = 0+ (Airy → Hammer retroazimuthal, Contour: end shape 5589; Mercator → Hammer retroazimuthal, 17238)
  * - not a plain end's, which the antimeridian clip already does: it drew Conic equidistant's end 2.9 px off (Wagner VI → Conic equidistant, Lune)
  */
 const endsCut = (frame: Frame, region: readonly Ring[]) => {
 	const [cutter, domains] = [cutterOf(frame), domainsOf(cuttersOf(frame))]
-	const seamed = cutter?.entry.cut.seams ? cutter : undefined
+	const seamed = cutter?.entry.cut.seams && seamClips(frame, cutter) ? cutter : undefined
 	return [
 		inside(capped(frame, seamed ? within(region, seamed.clip) : region), domains),
 		Boolean(seamed) || domains.length > 0,
@@ -204,13 +209,18 @@ export const ownCuts: Shape = {
 		}
 		const slit = frameSlit(frame)
 		const contoured = contour(edges, slit)
-		// A seamed cutter cuts by its domain, closing as it does toward the other end, unless an end is limited, where it keeps its clip too: by its domain alone, Airocean's end jumped 77.87 px (Armadillo → Airocean); a plain one by its clip, the antimeridian's: the seamed end's clip, at full width throughout, cut the other end's picture along the net at its end (Equirectangular → Dodecahedral, 25.78 px) and notched the net's own (Littrow → Dodecahedral, 17.98 px). An end that keeps only part of the sphere also draws inside its domain, or its hidden side, which `keepsOf` leaves out of the reaches, shows
+		// A seamed cutter cuts by its domain, closing as it does toward the other end, unless an end is limited and the cutter outweighs the other (`seamClips`), where it keeps its clip too: by its domain alone, Airocean's end jumped 77.87 px (Armadillo → Airocean); a plain one by its clip, the antimeridian's: the seamed end's clip, at full width throughout, cut the other end's picture along the net at its end (Equirectangular → Dodecahedral, 25.78 px) and notched the net's own (Littrow → Dodecahedral, 17.98 px). An end that keeps only part of the sphere also draws inside its domain, or its hidden side, which `keepsOf` leaves out of the reaches, shows
 		const seamed = cutter.entry.cut.seams !== undefined
-		const limited = [frame.from, frame.to].some(({ keeps }) => keeps)
 		const domains = domainsOf([...(seamed ? [cutter] : []), ...[frame.from, frame.to].filter(({ keeps }) => keeps)])
 		const region =
 			cutsShort(edges, slit) || domains.length
-				? inside(capped(frame, seamed && !limited ? contoured.region : within(contoured.region, cutter.clip)), domains)
+				? inside(
+						capped(
+							frame,
+							seamed && seamClips(frame, cutter) ? within(contoured.region, cutter.clip) : contoured.region,
+						),
+						domains,
+					)
 				: []
 		return {
 			projection: projectBlend(
@@ -283,7 +293,7 @@ export const bothCuts: Shape = {
 		const slit = frameSlit(frame)
 		const contoured = contour(edges, slit)
 		const domains = domainsOf(cutters)
-		const region = caps.reduce((kept, clip) => within(kept, clip), inside(contoured.region, domains))
+		const region = inside(capped(frame, contoured.region), domains)
 		if (!region.length) return ownCuts.draw(frame, blend, readEdges(ownCuts.edges(frame, blend)))
 		const cut = domains.length || caps.length || cutsShort(edges, slit) ? regionClip(region, slit) : geoClipAntimeridian
 		const chained: Clip = (sink) => [...rims, cut].reduceRight((stream, clip) => clip(stream), sink)
@@ -333,8 +343,8 @@ export const shaped =
 const RIM_FOLD = 1e-4
 
 /**
- * Where a point lies within `RIM_FOLD` of one of the frame's rims, or on a parallel one misses: a fold there is the rim's own turn or a parallel's none of which shows, no lune edge
- * - a fold farther out on a parallel the rim reaches still cuts the lune where it lies: read as nothing, the lune stayed whole past Airy's disc, an end jump 104.5 px against 76 (Airy → Wiechel)
+ * Where a point lies past `RIM_FOLD` short of one of the frame's rims, or on a parallel one misses: a fold there is the rim's own turn, a rim's far side or a parallel's, none of which shows, no lune edge
+ * - past a rim, not only at it: a fold on the equator 166° from Airy's center, outside its 147° rim, cut the lune at 166° from t = 1e-6 and took the bands of Airy's disc beyond it, an end jump of 43.25 px (Airy → Wiechel, Lune)
  */
 const atRimOf = (frame: Frame) => {
 	const rims = circlesOf(frame)
@@ -342,7 +352,7 @@ const atRimOf = (frame: Frame) => {
 	return (longitude: number, latitude: number) =>
 		rims.some(
 			({ center, radius }) =>
-				Math.abs(geoDistance([longitude * DEGREES, latitude * DEGREES], center) - radius) < RIM_FOLD ||
+				geoDistance([longitude * DEGREES, latitude * DEGREES], center) > radius - RIM_FOLD ||
 				Math.abs(latitude - center[1] / DEGREES) > radius,
 		)
 }
@@ -403,50 +413,13 @@ export const capCuts: Shape = {
 		const [region, cuts] = endsCut(frame, within(lune([], slit).region, clip))
 		return {
 			projection: projectBlend(
-				blend,
+				closedBlend(frame),
 				frame,
 				region.length && (cuts || cutterOf(frame)) ? regionClip(region, slit) : clip,
 			),
 			notes,
 		}
 	},
-}
-
-/** Colatitude, radians, inside which a ring keeps every vertex: its pole rounding (`roundPoles`' edges, 5e-7 rad off the pole) breaks the polygon clip once thinned */
-const POLAR_KEEP = 1e-3
-
-/**
- * `chain` without the vertices within CLIP_EPSILON of the great circle between its kept ends, each dropped one lying along the arc between them; its last vertex left for the next chain
- * - the polygon clip tests every streamed segment against every ring edge, so its cost runs with the region's vertices: Hammer retroazimuthal's holes, 181 vertices each, keep 41 (the region 565 → 185), and a frame past t = 0.5 cost 1.5-1.9x the antimeridian clip's, now 1.2-1.3x (Times and Interrupted Sinu-Mollweide → Hammer retroazimuthal, Raw)
- * - 1e-5 kept 17 and read as a jump: Times → Hammer retroazimuthal's end 6.72 px against 6.61
- */
-const thinChain = (chain: readonly Point[]): Point[] => {
-	const [first, last] = [chain[0], chain.at(-1)]
-	if (!first || !last || chain.length < 3) return chain.slice(0, -1)
-	const [start, end] = [cartesian(first), cartesian(last)]
-	const normal = cross(start, end)
-	const length = Math.hypot(...normal)
-	// Past a quarter turn the great circle through the ends says little of the vertices between
-	const short = length > CLIP_EPSILON && dot(start, end) > 0
-	const strays = chain.slice(1, -1).map((point) => {
-		const vector = cartesian(point)
-		const along = dot(cross(start, vector), normal) >= 0 && dot(cross(vector, end), normal) >= 0
-		return short && along && Math.abs(point[1]) < 90 - POLAR_KEEP * DEGREES
-			? Math.abs(dot(normal, vector)) / length
-			: Infinity
-	})
-	const worst = Math.max(...strays)
-	if (worst <= CLIP_EPSILON) return [first]
-	const at = 1 + (short && Number.isFinite(worst) ? strays.indexOf(worst) : Math.floor(strays.length / 2))
-	return [...thinChain(chain.slice(0, at + 1)), ...thinChain(chain.slice(at))]
-}
-
-/** `ring` thinned by `thinChain` in two halves, so no chain closes on itself */
-const thinned = (ring: Ring): Ring => {
-	const open = ring.slice(0, -1)
-	const middle = open.length >> 1
-	const kept = [...thinChain(open.slice(0, middle + 1)), ...thinChain([...open.slice(middle), ...open.slice(0, 1)])]
-	return kept.length < 3 ? ring : [...kept, ...kept.slice(0, 1)]
 }
 
 /**
@@ -472,9 +445,7 @@ const lerpClip = (frame: Frame): Clip => {
 	const antimeridian: Clip = cutterOf(frame) || !wholeRims(frame).length ? geoClipAntimeridian : (sink) => sink
 	if (!domains.length) return afterRims(frame, withWholeRims(frame, antimeridian))
 	const slit = frameSlit(frame)
-	const region = [...domains.map(polygonClip), ...wholeRims(frame)]
-		.reduce((kept, clip) => within(kept, clip), lune([], slit).region)
-		.map(thinned)
+	const region = inside(capped(frame, lune([], slit).region), domains).map(thinned)
 	if (!region.length) return afterRims(frame, withWholeRims(frame, antimeridian))
 	const rims = rimmedEnds(frame).flatMap(({ end, own }) =>
 		own !== undefined && own <= WIDEST_RIM ? [end.circle(own)] : [],
@@ -490,8 +461,8 @@ export const lerped =
 			(t: number, view: RotationAngles) => {
 				const placed = frameAt(from, to, t, view)
 				const frame = { ...placed, from: held(placed.from), to: held(placed.to) }
-				return interpolate(frame, t, (blend) => ({
-					projection: projectBlend(blend, frame, lerpClip(frame)),
+				return interpolate(frame, t, () => ({
+					projection: projectBlend(closedBlend(frame), frame, lerpClip(frame)),
 					notes: [],
 				}))
 			},

@@ -13,8 +13,11 @@ import { type ProjectionEntry, latitudeAt } from './GeoMap.projections'
 import {
 	type Point,
 	type Ring,
+	cartesian,
 	clampBetween,
+	cross,
 	densified,
+	dot,
 	insetRing,
 	narrowed,
 	offEdges,
@@ -254,7 +257,7 @@ const widened = ({ project, edges, limit }: Limited, away: number) => {
 export const restClip = (entry: ProjectionEntry) => {
 	const { limited, cut } = entry
 	if (!limited) return ownClip(entry)
-	const rims = cut.rim === undefined ? [] : [geoClipCircle(cut.rim)]
+	const rims = cut.rim === undefined ? [] : [circleClip(cut.rim)]
 	const region = rims.reduce((kept, clip) => within(kept, clip), widened(limited, 0).domain)
 	return moving(regionClip(region), ...offCutOf(cut, 0))
 }
@@ -337,12 +340,52 @@ const rolled =
 		return relay(clipped, (longitude, latitude) => clipped.point(...viaDegrees(turn, longitude, latitude)))
 	}
 
+/** Radians a circle clip's frame rolls about its center: d3's circle clip takes a segment within 1e-6 rad of a meridian for one on it, so no graticule line may lie along one in the rolled frame (0.1 rad is 5.73°, the `DEGREES` the roll below converts it by) */
+const CIRCLE_ROLL = 0.1
+
 /**
  * The circle clip of `radius` radians round the center of a frame turned `turn` off it, drawn in a frame rolled about that center
  * - a circle is the same either way, but no graticule line lies along a meridian of a rolled frame, and d3's circle clip wider than 90° takes a segment within 1e-6 rad of longitude for one on a meridian and cuts it on the far side of the circle: Airy → Wiechel (Raw) at t = 1e-6 and Azimuthal equal-area → Littrow (Own, 1e-7) drew the central meridian across the picture, the stage fit rescaled
  */
 export const circleClip = (radius: number, turn: RotationAngles = [0, 0, 0]) =>
-	rolled(geoRotation(composeRotations([0, 0, 0.1 * DEGREES], turn)))(geoClipCircle(radius))
+	rolled(geoRotation(composeRotations([0, 0, CIRCLE_ROLL * DEGREES], turn)))(geoClipCircle(radius))
+
+/** Colatitude, radians, inside which a ring keeps every vertex: its pole rounding (`roundPoles`' edges, 5e-7 rad off the pole) breaks the polygon clip once thinned */
+const POLAR_KEEP = 1e-3
+
+/**
+ * `chain` without the vertices within CLIP_EPSILON of the great circle between its kept ends, each dropped one lying along the arc between them; its last vertex left for the next chain
+ * - the polygon clip tests every streamed segment against every ring edge, so its cost runs with the region's vertices: Hammer retroazimuthal's holes, 181 vertices each, keep 41 (the region 565 → 185), and a frame past t = 0.5 cost 1.5-1.9x the antimeridian clip's, now 1.2-1.3x (Times and Interrupted Sinu-Mollweide → Hammer retroazimuthal, Raw)
+ * - 1e-5 kept 17 and read as a jump: Times → Hammer retroazimuthal's end 6.72 px against 6.61
+ */
+const thinChain = (chain: readonly Point[]): Point[] => {
+	const [first, last] = [chain[0], chain.at(-1)]
+	if (!first || !last || chain.length < 3) return chain.slice(0, -1)
+	const [start, end] = [cartesian(first), cartesian(last)]
+	const normal = cross(start, end)
+	const length = Math.hypot(...normal)
+	// Past a quarter turn the great circle through the ends says little of the vertices between
+	const short = length > CLIP_EPSILON && dot(start, end) > 0
+	const strays = chain.slice(1, -1).map((point) => {
+		const vector = cartesian(point)
+		const along = dot(cross(start, vector), normal) >= 0 && dot(cross(vector, end), normal) >= 0
+		return short && along && Math.abs(point[1]) < 90 - POLAR_KEEP * DEGREES
+			? Math.abs(dot(normal, vector)) / length
+			: Infinity
+	})
+	const worst = Math.max(...strays)
+	if (worst <= CLIP_EPSILON) return [first]
+	const at = 1 + (short && Number.isFinite(worst) ? strays.indexOf(worst) : Math.floor(strays.length / 2))
+	return [...thinChain(chain.slice(0, at + 1)), ...thinChain(chain.slice(at))]
+}
+
+/** `ring` thinned by `thinChain` in two halves, so no chain closes on itself */
+export const thinned = (ring: Ring): Ring => {
+	const open = ring.slice(0, -1)
+	const middle = open.length >> 1
+	const kept = [...thinChain(open.slice(0, middle + 1)), ...thinChain([...open.slice(middle), ...open.slice(0, 1)])]
+	return kept.length < 3 ? ring : [...kept, ...kept.slice(0, 1)]
+}
 
 /** `entry` `away` from its own end, read in a frame turned to `aspect` rather than its own: its raw, that raw `tucked` onto its edge when it shows less than the whole sphere, or `unclamped` past its limit, its clip, its domain and what it keeps, re-aimed */
 export const aimed = (entry: ProjectionEntry, aspect: RotationAngles, away: number) => {

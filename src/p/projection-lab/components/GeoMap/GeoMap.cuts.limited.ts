@@ -1,4 +1,4 @@
-import { geoClipAntimeridian, geoClipCircle } from 'https://esm.sh/d3-geo'
+import { geoClipAntimeridian } from 'https://esm.sh/d3-geo'
 import type { RotationAngles } from '../../utils/rotation.utils'
 import type { Clip } from './GeoMap.clip'
 import { polygonClip, within } from './GeoMap.clip'
@@ -25,7 +25,7 @@ const horizonClip = (frame: Frame): Clip => {
 		] as const
 	).flatMap(([end, away]) => {
 		const radius = rimRadius(end.entry.cut, away)
-		return radius === undefined ? [] : [end.aim(geoClipCircle(radius))]
+		return radius === undefined ? [] : [end.circle(radius)]
 	})
 	const slit = frameSlit(frame)
 	// The lune reaching FAR is the whole sphere inside the frame's slit
