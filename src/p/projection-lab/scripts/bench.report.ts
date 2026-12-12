@@ -4,7 +4,7 @@ import { STRATEGY_KEYS } from '../components/GeoMap/GeoMap.interpolate'
 import { PROJECTION_CATALOG, PROJECTION_FAMILIES } from '../components/GeoMap/GeoMap.projections'
 import { type BenchResult, INK_SHAPE, POP_PX, endJumps } from './bench.measure'
 import { readResults } from './bench.parse'
-import { shapeFailures } from './bench.shape'
+import { SHAPE_MEASURES, excursionOf, shapeFailures } from './bench.shape'
 
 const median = (xs: readonly number[]) => R.sortBy(xs, R.identity())[Math.floor(xs.length / 2)] ?? NaN
 const quantile = (xs: readonly number[], q: number) =>
@@ -53,6 +53,8 @@ const excessesOf = (frames: BenchResult['frames'], kind: 'folds' | 'overlaps' | 
 /** Whether an excess fails against its limit: any at all when the limit is 0 */
 const exceeds = (beyond: number, limit: number) => beyond > 0 && beyond >= limit
 
+const ZOOM_RATE = SHAPE_MEASURES.find((measure) => measure.name === 'zoom rate')
+
 /** Interior frames judged against the worse end, so a map that tears or laps by design isn't charged for it; a shape measure leaving its ends' range by its limit fails too, a stroke pop under WEIGHED's ink and area is a seam, and an end's jump no stroke pop found counts as one; unsearched pops count as none, so cost is a floor */
 export const summarize = (result: BenchResult) => {
 	const { frames, ends } = result
@@ -74,6 +76,7 @@ export const summarize = (result: BenchResult) => {
 	const pops = [...seen, ...missed]
 	const openFrames = frames.filter((frame) => (frame.open ?? 0) > 0).length
 	const shape = shapeFailures(frames)
+	const zoom = ZOOM_RATE && excursionOf(frames, ZOOM_RATE)
 	const excesses = {
 		fold: excessesOf(frames, 'folds'),
 		overlap: excessesOf(frames, 'overlaps'),
@@ -107,6 +110,9 @@ export const summarize = (result: BenchResult) => {
 		seams: placed.length - seen.length,
 		openFrames,
 		shape,
+		/** The fastest zoom of the size after fit, in log size per t, and the t it falls at: a smoothness cost for ranking clean strategies, no limit on it (see `SHAPE_MEASURES`); undefined where the size path is unread */
+		zoomRate: zoom?.excursion,
+		zoomAt: zoom?.t,
 		searched: result.pops !== null,
 		clean: result.pops !== null && !result.error && !weighed.length && !pops.length && !openFrames && !shape.length,
 		minCoverage: Math.min(...interior.map((x) => x.coverage)),
@@ -232,6 +238,24 @@ export const report = (file: string) => {
 						median(ok.map((x) => x.minCoverage)).toFixed(2),
 						median(ok.map((x) => x.meanCoverage)).toFixed(2),
 						group.length - ok.length,
+					]
+				}),
+			),
+			'',
+			'Peak zoom rate of the size after fit (log size per t, the fastest step), over the clean pairs each strategy has: median / p95 / max, and the share of them peaking at an end (t under 0.1 or over 0.9)',
+			table(
+				['Strategy', 'Median', 'p95', 'Max', 'At an end'],
+				strategies.map((key) => {
+					const zooms = (byStrategy[key] ?? []).filter((x) => x.clean && x.zoomRate !== undefined)
+					const rates = zooms.map((x) => x.zoomRate ?? NaN)
+					return [
+						key,
+						rates.length ? median(rates).toFixed(2) : '–',
+						rates.length ? quantile(rates, 0.95).toFixed(2) : '–',
+						rates.length ? Math.max(...rates).toFixed(2) : '–',
+						zooms.length
+							? percent(zooms.filter((x) => (x.zoomAt ?? 0.5) < 0.1 || (x.zoomAt ?? 0.5) > 0.9).length, zooms.length)
+							: '–',
 					]
 				}),
 			),

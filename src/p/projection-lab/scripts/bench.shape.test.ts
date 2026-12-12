@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { SHAPE_MEASURES, excursionOf } from './bench.shape'
+import { SHAPE_MEASURES, excursionOf, shapeFailures, zoomRateOf } from './bench.shape'
 
 const frames = (key: 'outlineRatio' | 'sizeAfter', values: number[]) =>
 	values.map((value, i) => ({ t: i / (values.length - 1), [key]: value }))
@@ -46,4 +46,27 @@ test('excursionOf reads pace over the t a step spans and skips a zero size', () 
 	expect(excursionOf(zeroed, measure('size pace'))?.excursion).toBeCloseTo(1)
 	const missing = PACE_T.map((t, i) => ({ t, sizeAfter: i === 4 ? undefined : decay(i) }))
 	expect(excursionOf(missing, measure('size pace'))?.excursion).toBeCloseTo(1)
+})
+
+/** Clause: the zoom rate is the largest change of the log size per unit t, read at the middle of its step, and a margin leaves out the steps at the ends */
+test('zoomRateOf reads the peak log size change per t and ignores steps within the margin', () => {
+	const path = [0, 0.1, 0.5, 1].map((t, i) => ({ t, value: [100, 50, 50, 50][i] ?? 0 }))
+	const found = zoomRateOf(path)
+	expect(found?.excursion).toBeCloseTo(Math.LN2 / 0.1)
+	expect(found?.t).toBeCloseTo(0.05)
+	expect(zoomRateOf(path, 0.1)?.excursion).toBeCloseTo(0)
+})
+
+/** Clause: a zero size is skipped and its step spans the gap, so a size 0 is not read as an infinite rate */
+test('zoomRateOf skips a zero size', () => {
+	const path = [0, 0.5, 1].map((t, i) => ({ t, value: [100, 0, 100][i] ?? 0 }))
+	expect(zoomRateOf(path)?.excursion).toBeCloseTo(0)
+})
+
+/** Clause: a fast zoom within the end margin is no failure, and the same zoom mid-blend fails on `zoom rate off the ends` */
+test('shapeFailures fails a fast zoom mid-blend and not one at an end', () => {
+	const ts = [0, 0.01, 0.2, 0.4, 0.6, 0.8, 1]
+	const at = (sizes: number[]) => ts.map((t, i) => ({ t, sizeAfter: sizes[i] }))
+	expect(shapeFailures(at([300, 100, 100, 100, 100, 100, 100]))).not.toContain('zoom rate off the ends')
+	expect(shapeFailures(at([300, 300, 300, 100, 100, 100, 100]))).toContain('zoom rate off the ends')
 })

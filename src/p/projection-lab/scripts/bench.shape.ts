@@ -170,6 +170,38 @@ export const paceOf = (path: readonly PathPoint[]) => {
 }
 
 /**
+ * The fastest zoom between consecutive frames: the most the log of the size changes per unit t, and the t of the middle of that step
+ * - a zoom is a ratio, so a size doubling over a tenth of the blend reads ln 2 / 0.1 = 6.9, and a blend that holds one rate reads its net log change
+ * - `margin` leaves out the steps whose middle sits within it of either end: a fast zoom at an end is a smoothness cost, one mid-blend is a defect (rulings zoom-graded)
+ * - a frame whose size is 0 or negative has no log and is skipped, its step spanning the gap; undefined with fewer than two frames or when no step is read
+ */
+export const zoomRateOf = (path: readonly PathPoint[], margin = 0) => {
+	const sizes = path.filter(({ value }) => value > 0).map(({ t, value }) => ({ t, value: Math.log(value) }))
+	let found: { excursion: number; t: number } | undefined
+	for (const [i, { t, value }] of sizes.entries()) {
+		const before = sizes[i - 1]
+		if (!before || !(t > before.t)) continue
+		const middle = (t + before.t) / 2
+		if (middle < margin || middle > 1 - margin) continue
+		const rate = Math.abs(value - before.value) / (t - before.t)
+		if (!found || rate > found.excursion) found = { excursion: rate, t: middle }
+	}
+	return found
+}
+
+/** `zoom rate off the ends` leaves out the steps whose middle sits within this of t = 0 or 1 */
+const ZOOM_END_MARGIN = 0.1
+
+/**
+ * A zoom of the size after fit this fast (log size per t) away from the ends fails a blend; a faster one within `ZOOM_END_MARGIN` of an end is a smoothness cost only (`zoom rate`, which has no limit)
+ * - scored over the 181 verdicts (12 reds, 169 greens), reds caught / greens wrongly failed: 1.5: 9/12, 1/169; 2.5: 6/12, 1/169; 3: 3/12, 0/169; 5: 3/12, 0/169; the one green is Ginzburg IX → Gingery (Both before, 2.54 at t = 0.87), which already fails on its overlaps and pop, so no clean green fails at 1.5 to 2.5
+ * - the clean greens' top off the ends is 1.28 (Mercator → Collignon polyhedral, Cap, at t = 0.82), then 1.01; the lowest red above them reads 1.77 (Hammer → Conic conformal, Both) and Orthographic → Stereographic (Lune), the one red no other detector caught, reads 2.60 at t = 0.70; 1.5 sits 0.22 over the green and 0.27 under that red
+ * - over all steps the same reading does not separate them: Bromley → Craig (Contour, green) peaks at 3.07 at t = 0.008 against the Lune red's 2.60 at t = 0.70, and off the ends it reads 0.49; Mercator → Ginzburg IX (Both, green) 2.22 at t = 0.992 reads 0.89
+ * - the limit rests on 12 reds, one of them the case it was set for: it is unmeasured on the sample's unjudged pairs
+ */
+export const ZOOM_RATE_OFF_ENDS = 1.5
+
+/**
  * The size after fit turning back from the furthest it has gone toward its end, by this share of the range top, fails a blend
  * - scored over the 179 verdicts (11 reds, 168 greens; 178 measured, an end jump skipping the rest's grid), reds caught / greens wrongly failed: 0.05: 6/10, 24/168; 0.1: 6/10, 5/168; this 0.15: 5/10, 0/168; 0.2: 3/10, 0/168
  * - the highest of the greens is 0.142 (Collignon → Ginzburg IX, Raw, at its last step), the lowest of the five reds it catches 0.154 (Stereographic → Azimuthal equidistant, Cap), so the limit sits 0.008 from the green and 0.004 from the red; each of the five already fails another detector, so no verdict changes
@@ -237,6 +269,21 @@ export const SHAPE_MEASURES: readonly {
 		path: backtrackOf,
 	},
 	{ name: 'size pace', pick: (f) => f.sizeAfter, relative: false, thresholds: [2, 3, 4, 6], path: paceOf },
+	{
+		name: 'zoom rate',
+		pick: (f) => f.sizeAfter,
+		relative: false,
+		thresholds: [1.5, 2.5, 3, 5],
+		path: (path) => zoomRateOf(path),
+	},
+	{
+		name: 'zoom rate off the ends',
+		pick: (f) => f.sizeAfter,
+		relative: false,
+		thresholds: [ZOOM_RATE_OFF_ENDS, 2.5, 3, 5],
+		limit: ZOOM_RATE_OFF_ENDS,
+		path: (path) => zoomRateOf(path, ZOOM_END_MARGIN),
+	},
 ]
 
 export type ShapeMeasure = (typeof SHAPE_MEASURES)[number]
