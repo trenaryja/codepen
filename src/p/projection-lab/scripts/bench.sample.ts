@@ -136,6 +136,7 @@ export const savedOf = (
 	}
 }
 
+const percentOf = (part: number, whole: number) => (whole ? `${Math.round((100 * part) / whole)}%` : '–')
 const row = (cells: readonly (string | number)[]) => `| ${cells.join(' | ')} |`
 const fixed = (value: number | null | undefined) => (value == null || Number.isNaN(value) ? '–' : value.toFixed(1))
 const pickMs = (pair: SavedSample['pairs'][string]) => (pair.pick ? pair.tried[pair.pick]?.ms : null)
@@ -310,6 +311,90 @@ const nearestOf = <T extends { strategy: string; blockers: readonly Blocker[] }>
 		[(x) => x.strategy, 'asc'],
 	)
 
+/** What a projection is, read from its entry and never its name: clip kind, and whether its raw is limited (a finite limit, or a front it leaves) */
+const endTraitsOf = (entry: ProjectionEntry) => ({
+	clip: classOf({ ...entry, limited: undefined }),
+	limited: entry.limited
+		? Number.isFinite(entry.limited.limit)
+			? 'limited by a limit'
+			: 'limited by a front'
+		: 'unlimited',
+})
+
+/**
+ * Where the mid-blend failures of a saved sample sit by the traits of their ends
+ * - a pair fails mid-blend when its nearest strategy (`nearestOf`) trips any detector but an end jump
+ * - per end trait (`endTraitsOf`): the pairs with an end of it, the share of them failing mid-blend, and the share of all mid-blend failures having an end of it; a pair counts once per trait
+ * - then the nearest strategy's detectors against whether an end is limited, each with the median factor over its limit
+ * - scouting output for a person; nothing ships from it
+ */
+export const midScoutReport = (now: SavedSample, results: readonly BenchResult[]) => {
+	const built = new Map<string, ProjectionEntry>()
+	const byPair = R.groupBy(
+		results.map(summarize).map((unit) => ({ key: `${unit.from} → ${unit.to}`, unit })),
+		(x) => x.key,
+	)
+	const pairs = R.keys(now.pairs).map((key) => {
+		const [from = '', to = ''] = key.split(' → ', 2)
+		const strategies = (byPair[key] ?? []).map(({ unit }) => ({ strategy: unit.strategy, blockers: blockersOf(unit) }))
+		const nearest = nearestOf(strategies)
+		const inside = (nearest?.blockers ?? []).filter((b) => !b.detector.startsWith('jump'))
+		const ends = [from, to].map((name) => endTraitsOf(resolveProjectionEntry(name, built)))
+		return { key, clean: now.pairs[key]?.clean ?? false, inside, ends }
+	})
+	const mid = pairs.filter((x) => !x.clean && x.inside.length)
+	const ending = pairs.filter((x) => !x.clean && !x.inside.length)
+	const limitedEnds = (x: (typeof pairs)[number]) => x.ends.filter((end) => end.limited !== 'unlimited').length
+	const traitsOf = (x: (typeof pairs)[number]) => R.unique(x.ends.flatMap((end) => [`clip ${end.clip}`, end.limited]))
+	const traits = R.unique(pairs.flatMap(traitsOf)).toSorted()
+	const median = (xs: readonly number[]) => R.sortBy(xs, R.identity())[Math.floor(xs.length / 2)] ?? NaN
+	const detectors = R.unique(mid.flatMap((x) => x.inside.map((b) => b.detector))).toSorted()
+	return [
+		`${mid.length} of ${pairs.length} pairs fail mid-blend by their nearest strategy, ${ending.length} more fail at an end only, ${pairs.filter((x) => x.clean).length} pass; steps ${now.steps}, depth ${now.depth}`,
+		'',
+		'### By how many ends are limited (a raw with a limit or a front): pairs, pass, fail at an end only, fail mid-blend',
+		row(['limited ends', 'pairs', 'pass', 'end only', 'mid-blend']),
+		row(['---', '---', '---', '---', '---']),
+		...[0, 1, 2].map((n) => {
+			const group = pairs.filter((x) => limitedEnds(x) === n)
+			const count = (list: typeof pairs) => list.filter((x) => limitedEnds(x) === n).length
+			return row([n, group.length, count(pairs.filter((x) => x.clean)), count(ending), count(mid)])
+		}),
+		'',
+		'### By an end trait: pairs with an end of it, those failing mid-blend, and its share of all mid-blend failures',
+		row(['end trait', 'pairs', 'mid-blend failing', 'of its pairs', 'of all failures']),
+		row(['---', '---', '---', '---', '---']),
+		...traits.map((trait) => {
+			const [all, failing] = [
+				pairs.filter((x) => traitsOf(x).includes(trait)),
+				mid.filter((x) => traitsOf(x).includes(trait)),
+			]
+			return row([
+				trait,
+				all.length,
+				failing.length,
+				percentOf(failing.length, all.length),
+				percentOf(failing.length, mid.length),
+			])
+		}),
+		'',
+		'### The nearest strategy’s mid-blend detectors, by limited ends in the pair: pairs, median factor over the limit',
+		row(['detector', '0 limited', '1 limited', '2 limited']),
+		row(['---', '---', '---', '---']),
+		...detectors.map((detector) =>
+			row([
+				detector,
+				...[0, 1, 2].map((n) => {
+					const hits = mid
+						.filter((x) => limitedEnds(x) === n)
+						.flatMap((x) => x.inside.filter((b) => b.detector === detector).map((b) => b.factor))
+					return hits.length ? `${hits.length}, ${times(median(hits))}` : '–'
+				}),
+			]),
+		),
+	].join('\n')
+}
+
 /**
  * Failing pairs of a saved sample by what blocks every strategy, from the results beside it, with no run
  * - per failing pair, a line per strategy tried: what it fails on, or clean
@@ -397,5 +482,8 @@ export const causesReport = (now: SavedSample, results: readonly BenchResult[]) 
 			.map((x) =>
 				row([x.traits, `${x.passing}/${x.sampled}`, x.catalog, ((x.passing / x.sampled) * x.catalog).toFixed(1)]),
 			),
+		'',
+		'## Mid-blend failures by the traits of their ends',
+		midScoutReport(now, results),
 	].join('\n')
 }
