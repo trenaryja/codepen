@@ -36,3 +36,14 @@ test('excursionOf reads the pace of the fastest interior step against the even p
 	const rushed = frames('sizeAfter', [100, 100, 100, 50, 50, 50])
 	expect(excursionOf(rushed, measure('size pace'))?.excursion).toBeCloseTo(5)
 })
+
+const PACE_T = [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1]
+const decay = (i: number) => 100 * 0.8 ** i
+
+/** Clause: a zero size is skipped, not read as an infinite step, and a frame missing from the interior widens its step's t instead of reading as an even grid */
+test('excursionOf reads pace over the t a step spans and skips a zero size', () => {
+	const zeroed = PACE_T.map((t, i) => ({ t, sizeAfter: i === 4 ? 0 : decay(i) }))
+	expect(excursionOf(zeroed, measure('size pace'))?.excursion).toBeCloseTo(1)
+	const missing = PACE_T.map((t, i) => ({ t, sizeAfter: i === 4 ? undefined : decay(i) }))
+	expect(excursionOf(missing, measure('size pace'))?.excursion).toBeCloseTo(1)
+})

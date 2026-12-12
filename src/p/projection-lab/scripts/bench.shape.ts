@@ -144,19 +144,20 @@ const PACE_MIN_TRAVEL = Math.log(1.1)
 /**
  * The fastest step between consecutive frames over the even pace, in log size (a zoom is a ratio): 1 for a path at constant speed
  * - the ends' own steps are left out: an end jump is the end check's, and a green's first step reads up to 21 (Bromley → Craig, Contour) against 9.9 for its fastest interior one
- * - undefined where the ends are under `PACE_MIN_TRAVEL` apart, or fewer than three steps remain; the t is the middle of the fastest step
+ * - a step is read against the t it spans, so a path with frames missing from its interior is not read as an even grid
+ * - a frame whose size is 0 or negative has no log and is skipped; undefined where an end is such a frame, where the ends are under `PACE_MIN_TRAVEL` apart, or fewer than five frames remain (two interior steps); the t is the middle of the fastest step
  */
 export const paceOf = (path: readonly PathPoint[]) => {
-	const sizes = path.map(({ t, value }) => ({ t, value: Math.log(value) }))
+	const sizes = path.filter(({ value }) => value > 0).map(({ t, value }) => ({ t, value: Math.log(value) }))
 	const [first, last] = [sizes[0], sizes.at(-1)]
-	if (sizes.length < 5 || !first || !last) return
-	const net = Math.abs(last.value - first.value)
-	if (!(net >= PACE_MIN_TRAVEL)) return
+	if (sizes.length < 5 || !first || !last || first.t !== path[0]?.t || last.t !== path.at(-1)?.t) return
+	const [net, span] = [Math.abs(last.value - first.value), last.t - first.t]
+	if (!(net >= PACE_MIN_TRAVEL) || !(span > 0)) return
 	let found: { excursion: number; t: number } | undefined
 	for (const [i, { t, value }] of sizes.entries()) {
 		const before = sizes[i - 1]
-		if (!before || i === 1 || i === sizes.length - 1) continue
-		const pace = (Math.abs(value - before.value) * (sizes.length - 1)) / net
+		if (!before || i === 1 || i === sizes.length - 1 || !(t > before.t)) continue
+		const pace = (Math.abs(value - before.value) * span) / (net * (t - before.t))
 		if (!found || pace > found.excursion) found = { excursion: pace, t: (t + before.t) / 2 }
 	}
 	return found
