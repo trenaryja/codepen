@@ -7,6 +7,7 @@ import {
 	clippedTo,
 	contour,
 	heldOn,
+	interpolate,
 	KEEPS_MARGIN,
 	lerped,
 	lune,
@@ -15,11 +16,27 @@ import {
 	type FrameAt,
 	type Prepare,
 } from './GeoMap.cuts.plane'
-import { contourReaches, luneReach } from './GeoMap.folds'
+import { CONTOUR_LATITUDES, contourReaches, FAR, luneReach } from './GeoMap.folds'
 import type { ProjectionEntry } from './GeoMap.projections'
 import { timed, turnsBetween } from './GeoMap.turns'
 
 export type { PreparedBlend, ProjectionBlend, ProjectionPair } from './GeoMap.cuts.plane'
+
+/** PROTOTYPE: Both's cuts with every fold reach left open, so the frame is cut to what the ends share alone: each end's domain and rim as it widens away from that end, the whole sphere inside them */
+const sharedDomain: Prepare = ({ from, to }, frameAt) =>
+	Object.assign(
+		(t: number, view: RotationAngles) => {
+			const frame = frameAt(from, to, t, view)
+			return interpolate(frame, t, (blend) =>
+				bothCuts.draw(
+					frame,
+					blend,
+					CONTOUR_LATITUDES.flatMap(() => [FAR, FAR]),
+				),
+			)
+		},
+		{ readUntil: () => true },
+	)
 
 type Cut = { label: string; blurb: string; prepare: Prepare }
 
@@ -52,6 +69,12 @@ export const CUTS = {
 		blurb:
 			"PROTOTYPE: Raw lerp with an end that runs to infinity past its limit drawn unclamped, both ends lerped in a plane squeezed to a disc its limit sets, so a point bound for infinity moves outward steadily and leaves through the map's edge; the frame is cut to a box blended from the other end's extent to that end's limit. Raw when neither end has a limit.",
 		prepare: horizonCut,
+	},
+	shared: {
+		label: 'Shared domain',
+		blurb:
+			"PROTOTYPE: Raw lerp cut to the domain both ends share, no fold search: an end that shows less than the whole sphere (a limit, a net's lobes, a rim) hides the rest of the blend at its own end, and that part is revealed as its domain widens toward the other end's weight, so the blend never mixes two maps with different domains.",
+		prepare: sharedDomain,
 	},
 	contour: {
 		label: 'Contour',
