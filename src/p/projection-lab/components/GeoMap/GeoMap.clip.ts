@@ -312,10 +312,26 @@ export const shared = (sink: GeoStream): GeoStream => {
 	}
 }
 
+/**
+ * `ring` opened at its vertex nearest the equator: the polygon clip tests every filled ring against its first vertex, and one 1e-4° from a pole read as inside several land rings, so the clip drew its whole boundary as land (Equirectangular → Icosahedral, Raw, from t = 0.9: borders 46 runs against 170 at t = 1, end shape 19584)
+ * - the open ring, so the vertex is not repeated: the caller closes it
+ */
+const startedAway = (ring: Ring): Ring => {
+	const open = ring.slice(0, -1)
+	const at = open.reduce(
+		(best, [, latitude], i) => (Math.abs(latitude) < Math.abs(open[best]?.[1] ?? Infinity) ? i : best),
+		0,
+	)
+	return [...open.slice(at), ...open.slice(0, at), ...open.slice(at, at + 1)]
+}
+
 /** Each ring its own polygon, a hole bridged into the ring round it: in one polygon, rings after the first read as holes. The sphere draws the rings unbridged, so no rim runs along a bridge */
 export const polygonClip = (region: readonly Ring[]): Clip => {
 	const rings = region.map((ring) => ring.filter((point, i) => !i || geoDistance(ring[i - 1] ?? point, point) >= STUB))
-	const clip = geoClipPolygon({ type: 'MultiPolygon', coordinates: bridged(rings.map(thinned)).map((ring) => [ring]) })
+	const clip = geoClipPolygon({
+		type: 'MultiPolygon',
+		coordinates: bridged(rings.map(thinned)).map((ring) => [startedAway(ring)]),
+	})
 	return (sink) => {
 		// Each polygon's clip opens and closes the sink on its own
 		const clipped = clip(shared(relay(sink, (longitude, latitude) => sink.point(longitude, latitude))))

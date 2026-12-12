@@ -394,6 +394,12 @@ export const thinned = (ring: Ring): Ring => {
  */
 const UNTURNED = 4e-6
 
+/** The aspect a frame turned to `aspect` is drawn at for `entry`: its own when within UNTURNED of it, so an end 1e-8 rad into a turn draws as the end does, not with the rounding of a slerp that a limit or a cut on its edge reads as a fold */
+export const settledOn = (entry: ProjectionEntry, aspect: RotationAngles) =>
+	composeRotations(entry.aspect, invertRotation(aspect)).some((part) => Math.abs(part) >= UNTURNED * DEGREES)
+		? aspect
+		: entry.aspect
+
 /** `entry` `away` from its own end, read in a frame turned to `aspect` rather than its own: its raw, that raw `tucked` onto its edge when it shows less than the whole sphere, or `unclamped` past its limit, its clip, its domain and what it keeps, re-aimed */
 export const aimed = (entry: ProjectionEntry, aspect: RotationAngles, away: number) => {
 	const offset = composeRotations(entry.aspect, invertRotation(aspect))

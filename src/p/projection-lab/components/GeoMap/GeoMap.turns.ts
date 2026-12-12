@@ -1,6 +1,6 @@
 import { type RotationAngles, composeRotations, invertRotation, slerpRotation } from '../../utils/rotation.utils'
 import { type FrameAt, type Prepare, type ProjectionPair, project } from './GeoMap.cuts.plane'
-import { aimed, frameOf, restClip } from './GeoMap.ends'
+import { aimed, frameOf, restClip, settledOn } from './GeoMap.ends'
 import type { TurnKey } from './GeoMap.interpolate'
 
 /** Each end in its own aspect, the globe held at `aspect` */
@@ -32,7 +32,7 @@ export const timed = (cut: { prepare: Prepare }, turn: TurnKey) => (pair: Projec
 			: {
 					projection: project(
 						end.raw,
-						composeRotations(slerpRotation(from.aspect, to.aspect, first ? 2 * t : 2 * t - 1), view),
+						composeRotations(settledOn(end, slerpRotation(from.aspect, to.aspect, first ? 2 * t : 2 * t - 1)), view),
 						restClip(end),
 					),
 					notes: ['turning'],

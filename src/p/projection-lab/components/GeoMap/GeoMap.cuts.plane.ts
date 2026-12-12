@@ -334,16 +334,9 @@ export const interpolate = (
 	t: number,
 	shape: (blend: GeoRawProjection) => ProjectionBlend,
 ): ProjectionBlend => {
-	if (t === 0)
-		return {
-			projection: project(frame.from.raw, frame.rotate, frame.from.aim(restClip(frame.from.entry)), anchorOf(frame)),
-			notes: [],
-		}
-	if (t === 1)
-		return {
-			projection: project(frame.to.raw, frame.rotate, frame.to.aim(restClip(frame.to.entry)), anchorOf(frame)),
-			notes: [],
-		}
+	const end = t === 0 ? frame.from : t === 1 ? frame.to : undefined
+	if (end)
+		return { projection: project(end.raw, frame.rotate, end.aim(restClip(end.entry)), anchorOf(frame)), notes: [] }
 	return shape(lerpRaw(frame.from.raw, frame.to.raw, t))
 }
 
