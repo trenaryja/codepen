@@ -95,8 +95,14 @@ export const spreadOf = (positions: readonly (readonly number[])[]) => {
 	return Math.sqrt(R.meanBy(seen, ([x, y]) => (x - cx) ** 2 + (y - cy) ** 2))
 }
 
-/** An outline's solidity leaving the range its ends span by this much fails a blend: over the 179 verdicts it fails 2 of 11 reds and 0 of 168 greens (0.02 fails 9 greens) */
-export const SOLIDITY_EXCURSION = 0.05
+/**
+ * An outline's solidity leaving the range its ends span by this much fails a blend
+ * - scored over the 181 verdicts (12 reds, 169 greens), reds caught / greens wrongly failed: 0.02: 6/12, 10/169; 0.05: 5/12, 1/169; 0.06 to this 0.07: 5/12, 0/169; 0.1: 5/12, 0/169
+ * - the greens' top excursions are Mercator → Collignon polyhedral (Cap) 0.057, Equirectangular → Polyconic 0.045 and Ginzburg IX → Conic equidistant and → Bonne 0.043; the five reds caught read 0.107 (Azimuthal equal-area → Transverse Mercator, Both), 0.115 (Stereographic → Ginzburg IX, Both), 0.54, 0.59 and 0.93; the next red under them, Orthographic → Stereographic (Lune), reads 0.038 and is no solidity case
+ * - any limit in [0.057, 0.107) scores the same on the verdicts; 0.07 sits 0.013 over the top green and 0.037 under the lowest red caught
+ * - in the 170-pair sample (steps 8) 17 picks fail on solidity alone; at 0.07 two leave (Transverse Mercator → Baker dinomic Lune 0.056, Bertin 1953 → Cox Raw before 0.063) and 15 stay, three of them unjudged at 0.097 to 0.100
+ */
+export const SOLIDITY_EXCURSION = 0.07
 
 /** The tracked points' spread after the fit leaving the range its ends span by this share of the range's top fails a blend: over the 179 verdicts it fails 1 red and 0 greens (0.1 fails 5 greens) */
 export const SIZE_EXCURSION = 0.25
@@ -191,7 +197,7 @@ export const SHAPE_MEASURES: readonly {
 		name: 'solidity',
 		pick: (f) => f.solidity,
 		relative: false,
-		thresholds: [0.02, SOLIDITY_EXCURSION, 0.1],
+		thresholds: [0.02, 0.05, SOLIDITY_EXCURSION, 0.1],
 		limit: SOLIDITY_EXCURSION,
 	},
 	{
