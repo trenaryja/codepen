@@ -24,7 +24,7 @@ import {
 import { CONTOUR_LATITUDES, FAR, FOLD_STEP, capRadius, contourReaches } from './GeoMap.folds'
 import { holdOf } from './GeoMap.hold'
 import type { ProjectionEntry } from './GeoMap.projections'
-import type { Ring } from './GeoMap.utils'
+import type { Point, Ring } from './GeoMap.utils'
 
 export type ProjectionPair = { from: ProjectionEntry; to: ProjectionEntry; via: ProjectionEntry }
 export type ProjectionBlend = { projection: GeoProjection; notes: string[] }
@@ -83,14 +83,32 @@ export const cap = ([radius = FAR]: readonly number[]) => ({
 	notes: [`cap ${(radius * DEGREES).toFixed(1)}°`],
 })
 
-export const project = (raw: GeoRawProjection, rotate: RotationAngles, clip: Clip) => {
-	const projection = geoProjection(raw).rotate(rotate)
+export const project = (raw: GeoRawProjection, rotate: RotationAngles, clip: Clip, center: Point = [0, 0]) => {
+	const projection = geoProjection(raw).rotate(rotate).center(center)
 	return projection.preclip(spanned(clip, raw, projection))
 }
 
+/** Raw units from the origin at which a raw is read as singular: at the end check's 1e-6 weight it moves the anchor 1e-3, 0.14 px at the stage's scale of 142 */
+const SINGULAR = 1e3
+
+/**
+ * The point d3 puts at the stage fit's translate, frame coordinates in degrees: the frame's center, or an end's own center where the other end's raw is singular at it and not at its own
+ * - the translate is where the anchor lands, so it runs into each end's only if the anchor stays put in the picture; Littrow's pole lies 1e-8 rad from Wiechel's center at t = 1e-8, its raw 6e7 there, so t · raw moved the anchor 0.6 (84 px) at every t, and the fit read 82.8 px with the picture the same (Wiechel → Littrow, six cuts)
+ */
+export const anchorOf = ({ from, to }: Frame): Point => {
+	const size = (center: Point, end: Aimed) => {
+		const [x, y] = end.raw(center[0] / DEGREES, center[1] / DEGREES)
+		return Math.hypot(x, y)
+	}
+	const [fromSingular, toSingular] = [size([0, 0], from) >= SINGULAR, size([0, 0], to) >= SINGULAR]
+	if (toSingular && !fromSingular && size(to.center, from) < SINGULAR) return to.center
+	if (fromSingular && !toSingular && size(from.center, to) < SINGULAR) return from.center
+	return [0, 0]
+}
+
 /** A frame between the ends, each point first moved off both ends' cuts and rims as each end's rest clip moves it, so a line along one keeps its side up to the end */
-export const projectBlend = (raw: GeoRawProjection, { rotate, from, to }: Frame, clip: Clip) =>
-	project(raw, rotate, moving(clip, ...from.offCuts, ...to.offCuts))
+export const projectBlend = (raw: GeoRawProjection, frame: Frame, clip: Clip) =>
+	project(raw, frame.rotate, moving(clip, ...frame.from.offCuts, ...frame.to.offCuts), anchorOf(frame))
 
 /** Each circle end's rim, as radii round the frame's center: off an end's own center only by an aspect offset that is zero at that end */
 export const rimRadii = ({ from, to, t }: Frame) =>
@@ -267,11 +285,17 @@ const rimmedEnds = ({ from, to, t }: Frame) =>
 const wholeRims = (frame: Frame) =>
 	rimmedEnds(frame).flatMap(({ end, own }) => (own !== undefined && own <= WIDEST_RIM ? [] : [end.circle(WIDEST_RIM)]))
 
-/** `clip` with `wholeRims`' circles ahead of it */
+/**
+ * `clip` with `wholeRims`' circles ahead of it, as one polygon clip when two ends' rims are whole
+ * - two circle clips chained inverted the land fill, d3 losing which side of a ring is inside: Airy → Wiechel (Raw, Turn first) from t = 1 - 1e-6, end shape 35273.6; one polygon clip of both holes, 0.9
+ */
 const withWholeRims =
 	(frame: Frame, clip: Clip): Clip =>
-	(sink) =>
-		[...wholeRims(frame), clip].reduceRight((stream, next) => next(stream), sink)
+	(sink) => {
+		const [caps, slit] = [wholeRims(frame), frameSlit(frame)]
+		const rims = caps.length > 1 ? [regionClip(capped(frame, lune([], slit).region), slit)] : caps
+		return [...rims, clip].reduceRight((stream, next) => next(stream), sink)
+	}
 
 /** `region` cut by `wholeRims`' circles, as one polygon clip, so fills keep their winding */
 const capped = (frame: Frame, region: readonly Ring[]) =>
@@ -311,9 +335,15 @@ export const interpolate = (
 	shape: (blend: GeoRawProjection) => ProjectionBlend,
 ): ProjectionBlend => {
 	if (t === 0)
-		return { projection: project(frame.from.raw, frame.rotate, frame.from.aim(restClip(frame.from.entry))), notes: [] }
+		return {
+			projection: project(frame.from.raw, frame.rotate, frame.from.aim(restClip(frame.from.entry)), anchorOf(frame)),
+			notes: [],
+		}
 	if (t === 1)
-		return { projection: project(frame.to.raw, frame.rotate, frame.to.aim(restClip(frame.to.entry))), notes: [] }
+		return {
+			projection: project(frame.to.raw, frame.rotate, frame.to.aim(restClip(frame.to.entry)), anchorOf(frame)),
+			notes: [],
+		}
 	return shape(lerpRaw(frame.from.raw, frame.to.raw, t))
 }
 

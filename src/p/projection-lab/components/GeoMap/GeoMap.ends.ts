@@ -387,6 +387,13 @@ export const thinned = (ring: Ring): Ring => {
 	return kept.length < 3 ? ring : [...kept, ...kept.slice(0, 1)]
 }
 
+/**
+ * Radians of rotation off its own aspect up to which an end is drawn unturned, 4e-6 over the 3.1e-6 a half turn's blend makes at the end check's first depth, 1e-6 from an end
+ * - turned 1e-7 rad, Ginzburg IX's cut met the frame's slit at the poles inside it, and the clip drew a line across its pole gap (Transverse Mercator → Ginzburg IX, Both), its ink change summing 258
+ * - turned, an end's polar run of rings and the frame's own, each POLE_GAP wide, cross until they lie 2 · POLE_GAP apart, and the crossing cut a line along a pole a raw draws as a line: Wiechel → Armadillo at 1.6e-6 (t = 1 - 1e-6), end shape 428.4 on eight cuts; at 7.8e-6 none
+ */
+const UNTURNED = 4e-6
+
 /** `entry` `away` from its own end, read in a frame turned to `aspect` rather than its own: its raw, that raw `tucked` onto its edge when it shows less than the whole sphere, or `unclamped` past its limit, its clip, its domain and what it keeps, re-aimed */
 export const aimed = (entry: ProjectionEntry, aspect: RotationAngles, away: number) => {
 	const offset = composeRotations(entry.aspect, invertRotation(aspect))
@@ -394,8 +401,7 @@ export const aimed = (entry: ProjectionEntry, aspect: RotationAngles, away: numb
 	const unclamped = unclampedRaw(entry)
 	const band = entry.limited && away > 0 ? widened(entry.limited, away) : undefined
 	const raw = band?.raw ?? entry.raw
-	// Under CLIP_EPSILON, unturned: turned 1e-7 rad, Ginzburg IX's cut met the frame's slit at the poles inside it, and the clip drew a line across its pole gap (Transverse Mercator → Ginzburg IX, Both), its ink change summing 258
-	const turned = offset.some((part) => Math.abs(part) >= CLIP_EPSILON * DEGREES)
+	const turned = offset.some((part) => Math.abs(part) >= UNTURNED * DEGREES)
 	const onSlit = !turned && entry.cut.rim === undefined && !entry.cut.seams
 	const domain = band?.domain ?? (onSlit ? SLIT_DOMAIN : domainOf(entry.cut, away))
 	const keeps = band?.keeps
