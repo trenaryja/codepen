@@ -9,7 +9,7 @@
         "@dnd-kit/sortable": "^10.0.0",
         "@dnd-kit/utilities": "^3.2.2",
         "@floating-ui/react": "^0.27.20",
-        "@mantine/hooks": "^9.9.0",
+        "@mantine/hooks": "^9.9.1",
         "@t3-oss/env-core": "^0.13.11",
         "@trenaryja/ui": "^0.0.1-37",
         "advanced-cropper": "^0.17.1",
@@ -21,7 +21,7 @@
         "fflate": "^0.8.4",
         "heic2any": "^0.0.4",
         "honeycomb-grid": "^4.1.5",
-        "mapbox-gl": "^3.36.1",
+        "mapbox-gl": "^3.37.0",
         "nuqs": "^2.10.3",
         "qrcode": "^1.5.4",
         "react": "^19.3.1",
@@ -51,7 +51,7 @@
         "@types/topojson-specification": "^1.0.5",
         "@vitejs/plugin-react": "^6.3.1",
         "commander": "^15.1.0",
-        "playwright-core": "^1.65.2",
+        "playwright-core": "^1.66.0",
         "vite": "^8.4.2",
       },
     },
@@ -163,7 +163,7 @@
 
     "@keyv/serialize": ["@keyv/serialize@1.1.1", "", {}, "sha512-dXn3FZhPv0US+7dtJsIi2R+c7qWYiReoEh5zUntWCf4oSpMNib8FDhSoed6m3QyZdx5hK7iLFkYk3rNxwt8vTA=="],
 
-    "@mantine/hooks": ["@mantine/hooks@9.9.0", "", { "peerDependencies": { "react": "^19.2.0" } }, "sha512-GQ5muAl/8SWRuh1muuV7r2Nb90m1BKs+41Q/7ggRZTu+/x5+YR/sJYb4EyfShZwCpcVtNENA0qTyRED/d2lG4w=="],
+    "@mantine/hooks": ["@mantine/hooks@9.9.1", "", { "peerDependencies": { "react": "^19.2.0", "react-dom": "^19.2.0" } }, "sha512-kugNec0Gd0Q5o0sRAQjPRHX+ItbYf42KkjaWS4b8WzQB9BCznpWaZvBjenOF6eTgwjnId0rjiI8GmSVE04yMMw=="],
 
     "@next/eslint-plugin-next": ["@next/eslint-plugin-next@16.5.1", "", { "dependencies": { "@eslint-community/eslint-utils": "4.9.1", "fast-glob": "3.3.1" } }, "sha512-3OZEjHBzhqx7EdtYsF0H+u4uDoebQoCsZvnMudKtLV03CYk8dCf2RO+JrvneQHjjlSckQT8QAY7dDE9JRraqrg=="],
 
@@ -703,7 +703,7 @@
 
     "magic-string": ["magic-string@1.4.5", "", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.6.0" } }, "sha512-oLLC2+YvQUfAa+vxoufE/yc1icb87M9iXIRqAoR/2EhE/8cb3SF/+Gi0c2By1B+5Vz2e2vQtUvHiu1+63Znh+w=="],
 
-    "mapbox-gl": ["mapbox-gl@3.36.1", "", {}, "sha512-u63tzNky/o/jGaWEVQaq4EcZbHZ2kNwLngRvoPcxygqWibwq2s2D8BiauAg4BIc9kWoo4mdSyuNbYZ1KBuQrHw=="],
+    "mapbox-gl": ["mapbox-gl@3.37.0", "", {}, "sha512-+OC3aGCImqryLYWetWKZSWKwzXg67C597+WySrq+yIDga4rixHa/M2yGfAvHLSEqRtCL4/sm12QTqTlrUnpSOw=="],
 
     "mdn-data": ["mdn-data@2.37.2", "", {}, "sha512-rz9YOBGItdSbe7HcSArUbhiAv4SB/4DKRYg96CSFS2CcIYMbUvBtZlzA1NCbk2AdgbmYwMqwNblLpR441lLeiQ=="],
 
@@ -745,7 +745,7 @@
 
     "picomatch": ["picomatch@4.0.7", "", {}, "sha512-qcJu88Q2IWqJsDD529JKMdwGm/dvInW4HvQnRwiH9JtihJvzGOscDtHE3x1pBKeUOTysQ8kVmLnJ2kJu7yhcGA=="],
 
-    "playwright-core": ["playwright-core@1.65.2", "", { "bin": { "playwright-core": "cli.js" } }, "sha512-aHu9F46Mx5ha9iiB+VLZMUUtex3PBw4am9MHptc0IXaJhz++6YXsH96eEyThwCwMkIUiB8TdZcwXqnb3xKDzmA=="],
+    "playwright-core": ["playwright-core@1.66.0", "", { "bin": { "playwright-core": "cli.js" } }, "sha512-VjAtmvoI0E5oNYeas7l4sVNybr2Q0fW67YLQGdXQgYvG4YV2DivtSDRaKnVuJuRYhqE6lBs/Mbq7B0FELupSjA=="],
 
     "pluralize": ["pluralize@8.0.0", "", {}, "sha512-Nc3IT5yHzflTfbjgqWcCPpo7DaKy4FnpB0l/zCAW0Tc7jxAiuqSxHasntB3D7887LSrA93kDJ9IXovxJYxyLCA=="],
 
