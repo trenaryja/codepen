@@ -151,7 +151,7 @@ export const RouteMap = (props: {
 			viewBox={`0 0 ${WIDTH} ${height}`}
 			className='route-map w-full'
 			role='img'
-			aria-label='Map of the flight route'
+			aria-label='Map of the route'
 			{...drag}
 		>
 			<path className='sphere' d={path(SPHERE) ?? ''} />
@@ -163,7 +163,7 @@ export const RouteMap = (props: {
 				const status = leg.id === selectedId ? 'selected' : leg.end <= props.now ? 'flown' : 'upcoming'
 				return (
 					<g key={leg.id} className={`route route-${status}`} onClick={() => !dragged() && props.onSelect(leg.id)}>
-						<title>{`${leg.number} · ${leg.origin.city} → ${leg.destination.city}`}</title>
+						<title>{`${leg.label} · ${leg.origin.city} → ${leg.destination.city}`}</title>
 						<path className='route-hit' d={d} />
 						<path className='route-line' d={d} />
 					</g>
@@ -171,12 +171,12 @@ export const RouteMap = (props: {
 			})}
 			{R.uniqueBy(
 				legs.flatMap((leg) => [leg.origin, leg.destination]),
-				(airport) => airport.code,
+				(site) => site.id,
 			)
-				.filter((airport) => onFace(airport.coordinates))
-				.map((airport) => (
-					<circle key={airport.code} className='airport' r={3.5} {...dot(airport.coordinates)}>
-						<title>{`${airport.code} · ${airport.city}`}</title>
+				.filter((site) => onFace(site.coordinates))
+				.map((site) => (
+					<circle key={site.id} className='airport' r={3.5} {...dot(site.coordinates)}>
+						<title>{[site.code, site.city].filter(Boolean).join(' · ')}</title>
 					</circle>
 				))}
 			{here && onFace(here.coordinates) && (

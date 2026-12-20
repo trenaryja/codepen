@@ -1,13 +1,30 @@
 import { cn, css, getDuration } from 'https://esm.sh/@trenaryja/ui'
 import { geoDistance } from 'https://esm.sh/d3-geo'
 import { useEffect, useState } from 'https://esm.sh/react'
-import { LuBedDouble, LuCheck, LuClock, LuMapPin, LuPlane } from 'https://esm.sh/react-icons/lu'
+import {
+	LuBedDouble,
+	LuBus,
+	LuCar,
+	LuCheck,
+	LuClock,
+	LuMapPin,
+	LuPlane,
+	LuShip,
+	LuTrainFront,
+} from 'https://esm.sh/react-icons/lu'
 import * as R from 'https://esm.sh/remeda'
-import { type Airport, DAY, type Leg, type Place, type TripEvent, dateKey, statusOf } from './data'
+import { DAY, type Leg, MODES, type Mode, type Place, type Site, type TripEvent, dateKey, statusOf } from './data'
 
 const SHORT_DAY = { weekday: 'short', month: 'short', day: 'numeric' } as const
 const COUNTDOWN_UNITS = ['days', 'hours', 'minutes', 'seconds'] as const
-const ICONS = { flight: LuPlane, layover: LuClock, stay: LuBedDouble, leave: LuMapPin, return: LuMapPin }
+const ICONS = { travel: LuPlane, layover: LuClock, stay: LuBedDouble }
+/** Rows only for legs, stays and layovers: the first and last legs already show leaving and coming home, and time getting to a departure isn't worth a row */
+const onTimeline = (event: TripEvent): event is TripEvent & { kind: keyof typeof ICONS } =>
+	event.kind !== 'leave' && event.kind !== 'return' && event.kind !== 'wait'
+const MODE_ICONS = { plane: LuPlane, train: LuTrainFront, car: LuCar, bus: LuBus, ship: LuShip } satisfies Record<
+	Mode,
+	unknown
+>
 const STATUS_TONES = {
 	done: 'bg-primary text-primary-content',
 	now: 'bg-accent text-accent-content',
@@ -60,23 +77,25 @@ export const Countdown = ({ legs, events }: { legs: Leg[]; events: TripEvent[] }
 	const event = events.find((x) => statusOf(x, now) === 'now')
 	const leg = event?.leg ?? legs.find((x) => now < x.start)
 	if (!leg) return <div className='surface panel card-body text-3xl font-black'>Trip complete</div>
-	const flying = !!event?.leg
+	const underway = !!event?.leg
 	// Not @trenaryja/ui's useDuration: its effect keys on the Date object, so a target built during render loops forever
 	const duration = getDuration({
 		start: new Date(now),
-		end: new Date(flying ? leg.end : leg.start),
+		end: new Date(underway ? leg.end : leg.start),
 		units: COUNTDOWN_UNITS,
 	})
-	const where = flying
-		? `In the air on ${leg.number}`
-		: event?.kind === 'layover'
-			? `Layover in ${event.place.title}`
-			: event && `In ${event.place.title}`
+	const where = underway
+		? [MODES[leg.mode].underway, leg.number].filter(Boolean).join(' on ')
+		: event?.kind === 'wait'
+			? `At ${event.site.code || event.place.title}`
+			: event?.kind === 'layover'
+				? `Layover in ${event.place.title}`
+				: event && `In ${event.place.title}`
 	return (
 		<div className='surface panel card-body gap-4'>
 			{where && <span className='badge badge-soft badge-accent'>{where}</span>}
 			<h2 className='text-lg font-semibold'>
-				{flying ? `Landing in ${leg.stop.title} in` : `${leg.number} to ${leg.stop.title} departs in`}
+				{underway ? `Arriving in ${leg.stop.title} in` : `${leg.label} to ${leg.stop.title} leaves in`}
 			</h2>
 			<div className='flex gap-3 sm:gap-5'>
 				{COUNTDOWN_UNITS.map((unit) => (
@@ -98,14 +117,19 @@ export const Stats = ({ legs }: { legs: readonly [Leg, ...Leg[]] }) => {
 	const [first] = legs
 	const last = legs.at(-1) ?? first
 	const timeZone = first.origin.timeZone
+	const flights = legs.filter((leg) => leg.mode === 'plane')
 	const km = 6371 * R.sumBy(legs, (leg) => geoDistance(leg.origin.coordinates, leg.destination.coordinates))
 	const dates = new Intl.DateTimeFormat('en-US', { timeZone, month: 'short', day: 'numeric' })
 	return (
 		<div className='grid grid-cols-2 gap-2'>
 			{[
-				['Flights', legs.length],
+				['Legs', legs.length, `${flights.length} by air`],
 				['Distance', formatUnit(km, 'kilometer'), formatUnit(km / 1.609344, 'mile')],
-				['In the air', formatSpan(R.sumBy(legs, (leg) => leg.end - leg.start))],
+				[
+					'Travel time',
+					formatSpan(R.sumBy(legs, (leg) => leg.end - leg.start)),
+					`${formatSpan(R.sumBy(flights, (leg) => leg.end - leg.start))} in the air`,
+				],
 				[
 					'Duration',
 					formatUnit(nightsBetween(first.start, last.end, timeZone), 'day', 'long'),
@@ -122,11 +146,11 @@ export const Stats = ({ legs }: { legs: readonly [Leg, ...Leg[]] }) => {
 	)
 }
 
-const Endpoint = (props: { airport: Airport; place: string; time: number; local: boolean; className?: string }) => {
-	const timeZone = props.local ? props.airport.timeZone : undefined
+const Endpoint = (props: { site: Site; place: string; time: number; local: boolean; className?: string }) => {
+	const timeZone = props.local ? props.site.timeZone : undefined
 	return (
-		<div className={props.className}>
-			<div className='text-2xl font-black'>{props.airport.code}</div>
+		<div className={cn('min-w-0', props.className)}>
+			<div className='truncate text-2xl font-black'>{props.site.code || props.site.city}</div>
 			<div className='text-sm font-semibold'>
 				{formatTime(props.time, timeZone, { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })}
 			</div>
@@ -141,8 +165,9 @@ const Endpoint = (props: { airport: Airport; place: string; time: number; local:
 
 type ItineraryProps = { selected?: string; onSelect: (id: string) => void }
 
-const FlightCard = (props: ItineraryProps & { leg: Leg; place: Place; status: string; local: boolean }) => {
+const LegCard = (props: ItineraryProps & { leg: Leg; place: Place; status: string; local: boolean }) => {
 	const { leg, status, local } = props
+	const Icon = MODE_ICONS[leg.mode]
 	return (
 		<button
 			type='button'
@@ -154,23 +179,17 @@ const FlightCard = (props: ItineraryProps & { leg: Leg; place: Place; status: st
 			)}
 		>
 			<div className='flex items-center justify-between gap-2 text-sm'>
-				<span className='font-bold'>{leg.number}</span>
+				<span className='font-bold'>{leg.label}</span>
 				{status === 'now' ? (
-					<span className='badge badge-accent badge-sm'>In the air</span>
+					<span className='badge badge-accent badge-sm'>{MODES[leg.mode].underway}</span>
 				) : (
 					<span className='opacity-60'>{formatSpan(leg.end - leg.start)}</span>
 				)}
 			</div>
 			<div className='grid grid-cols-[1fr_auto_1fr] items-center gap-2'>
-				<Endpoint airport={leg.origin} place={props.place.title} time={leg.start} local={local} />
-				<LuPlane className='opacity-40' />
-				<Endpoint
-					airport={leg.destination}
-					place={leg.stop.title}
-					time={leg.end}
-					local={local}
-					className='text-right'
-				/>
+				<Endpoint site={leg.origin} place={props.place.title} time={leg.start} local={local} />
+				<Icon className='opacity-40' />
+				<Endpoint site={leg.destination} place={leg.stop.title} time={leg.end} local={local} className='text-right' />
 			</div>
 		</button>
 	)
@@ -178,20 +197,12 @@ const FlightCard = (props: ItineraryProps & { leg: Leg; place: Place; status: st
 
 const StayCard = ({ event, status, local }: { event: TripEvent; status: string; local: boolean }) => {
 	const { place } = event
-	const when = (time: number) => formatTime(time, local ? event.airport.timeZone : undefined, SHORT_DAY)
-	const [title, dates] =
-		event.kind === 'leave'
-			? [`Leaving ${place.title}`, `Departing ${when(event.end)}`]
-			: event.kind === 'return'
-				? [`Ending in ${place.title}`, when(event.start)]
-				: [place.title, `${when(event.start)} → ${when(event.end)}`]
+	const when = (time: number) => formatTime(time, local ? event.site.timeZone : undefined, SHORT_DAY)
 	return (
 		<div className='surface panel card-body gap-1 p-4'>
 			<div className='flex flex-wrap items-center gap-2'>
-				<h3 className='font-bold'>{title}</h3>
-				{event.kind === 'stay' && (
-					<span className='badge badge-sm'>{nightsBetween(event.start, event.end, event.airport.timeZone)} nights</span>
-				)}
+				<h3 className='font-bold'>{place.title}</h3>
+				<span className='badge badge-sm'>{nightsBetween(event.start, event.end, event.site.timeZone)} nights</span>
 				{status === 'now' && <span className='badge badge-soft badge-accent badge-sm'>Here now</span>}
 			</div>
 			{place.note && <p className='text-sm opacity-70'>{place.note}</p>}
@@ -206,43 +217,48 @@ const StayCard = ({ event, status, local }: { event: TripEvent; status: string; 
 					{place.address}
 				</a>
 			)}
-			<p className='text-xs opacity-60'>{dates}</p>
+			<p className='text-xs opacity-60'>
+				{when(event.start)} → {when(event.end)}
+			</p>
 		</div>
 	)
 }
 
-export const Itinerary = (props: ItineraryProps & { events: TripEvent[]; now: number; local: boolean }) => (
-	<ul className='timeline timeline-vertical timeline-compact'>
-		{props.events.map((event, i) => {
-			const status = statusOf(event, props.now)
-			const Icon = status === 'done' ? LuCheck : ICONS[event.kind]
-			return (
-				<li key={event.id}>
-					{i > 0 && <hr className={cn(status !== 'upcoming' && 'bg-primary')} />}
-					<div className={cn('timeline-middle grid size-8 place-items-center rounded-full', STATUS_TONES[status])}>
-						<Icon />
-					</div>
-					<div className='timeline-end my-3 justify-self-stretch'>
-						{event.leg ? (
-							<FlightCard
-								leg={event.leg}
-								place={event.place}
-								status={status}
-								local={props.local}
-								selected={props.selected}
-								onSelect={props.onSelect}
-							/>
-						) : event.kind === 'layover' ? (
-							<p className='py-1 text-sm opacity-70'>
-								{formatSpan(event.end - event.start)} layover in {event.place.title}
-							</p>
-						) : (
-							<StayCard event={event} status={status} local={props.local} />
-						)}
-					</div>
-					{i < props.events.length - 1 && <hr className={cn(status === 'done' && 'bg-primary')} />}
-				</li>
-			)
-		})}
-	</ul>
-)
+export const Itinerary = (props: ItineraryProps & { events: TripEvent[]; now: number; local: boolean }) => {
+	const events = props.events.filter(onTimeline)
+	return (
+		<ul className='timeline timeline-vertical timeline-compact'>
+			{events.map((event, i) => {
+				const status = statusOf(event, props.now)
+				const Icon = status === 'done' ? LuCheck : event.leg ? MODE_ICONS[event.leg.mode] : ICONS[event.kind]
+				return (
+					<li key={event.id}>
+						{i > 0 && <hr className={cn(status !== 'upcoming' && 'bg-primary')} />}
+						<div className={cn('timeline-middle grid size-8 place-items-center rounded-full', STATUS_TONES[status])}>
+							<Icon />
+						</div>
+						<div className='timeline-end my-3 justify-self-stretch'>
+							{event.leg ? (
+								<LegCard
+									leg={event.leg}
+									place={event.place}
+									status={status}
+									local={props.local}
+									selected={props.selected}
+									onSelect={props.onSelect}
+								/>
+							) : event.kind === 'layover' ? (
+								<p className='py-1 text-sm opacity-70'>
+									{formatSpan(event.end - event.start)} layover in {event.place.title}
+								</p>
+							) : (
+								<StayCard event={event} status={status} local={props.local} />
+							)}
+						</div>
+						{i < events.length - 1 && <hr className={cn(status === 'done' && 'bg-primary')} />}
+					</li>
+				)
+			})}
+		</ul>
+	)
+}
